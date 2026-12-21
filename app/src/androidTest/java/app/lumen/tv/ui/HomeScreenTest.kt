@@ -357,8 +357,17 @@ class HomeScreenTest {
     @Test fun cancelReturnsToOriginAndInputSelectionDispatchesOnce() {
         start()
         key(Key.DirectionRight)
-        tile("Beta").performSemanticsAction(SemanticsActions.OnLongClick)
+        tile("Beta").assertIsFocused().performSemanticsAction(SemanticsActions.OnLongClick)
+        // Compose composition can be idle before the separate Android dialog
+        // window receives focus. Send real Back only once that window owns
+        // the remote, then require the origin to regain focus promptly.
+        ui.waitUntil(timeoutMillis = 2_000) {
+            ui.onAllNodes(hasAnyAncestor(isDialog()) and isFocused()).fetchSemanticsNodes().isNotEmpty()
+        }
         back()
+        ui.waitUntil(timeoutMillis = 2_000) {
+            ui.onAllNodes(hasContentDescription("Beta") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+        }
         tile("Beta").assertIsFocused()
         key(Key.DirectionUp)
         tile("Change scene").assertIsFocused()
