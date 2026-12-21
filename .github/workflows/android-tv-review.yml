@@ -46,6 +46,13 @@ jobs:
           export ANDROID_USER_HOME="$RUNNER_TEMP/lumen-android-user"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           mkdir -p "$ANDROID_AVD_HOME"
+          # Start the ephemeral runner's adb with one known key before the
+          # emulator starts. Otherwise racing key generation can leave the
+          # clean virtual device unauthorized even though Android booted.
+          adb keygen "$ANDROID_USER_HOME/adbkey"
+          export ADB_VENDOR_KEYS="$ANDROID_USER_HOME/adbkey"
+          adb kill-server || true
+          adb start-server
           echo no | avdmanager create avd -n lumen-review -k 'system-images;android-34;android-tv;x86' --device tv_1080p -p "$ANDROID_AVD_HOME/lumen-review.avd"
           test -f "$ANDROID_AVD_HOME/lumen-review.ini"
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx lumen-review
