@@ -283,11 +283,17 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
         if (list != null && index >= 0) {
             val distance = snapshotFlow { railRevealDistance(list, index) }.filterNotNull().first()
             if (!stillCurrent()) return@LaunchedEffect
-            if (initialHome) {
-                if (index == 0) list.scrollToItem(0)
-                else if (distance != 0f) list.scrollToItem(index)
-            } else if (kotlin.math.abs(distance) > 1f) {
-                list.animateScrollBy(distance, tween(150, easing = FastOutSlowInEasing))
+            // LazyListState scroll calls can synchronously remeasure Compose
+            // nodes. Confine that work to the UI thread even when a snapshot
+            // notification originated from an asynchronous artwork/scene load.
+            withContext(Dispatchers.Main.immediate) {
+                if (!stillCurrent()) return@withContext
+                if (initialHome) {
+                    if (index == 0) list.scrollToItem(0)
+                    else if (distance != 0f) list.scrollToItem(index)
+                } else if (kotlin.math.abs(distance) > 1f) {
+                    list.animateScrollBy(distance, tween(150, easing = FastOutSlowInEasing))
+                }
             }
         }
 

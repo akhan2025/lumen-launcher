@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,7 +48,8 @@ class ModalPanelTest {
         ui.onNodeWithContentDescription("Option 15").assertIsFocused().assertIsDisplayed()
         ui.onNodeWithContentDescription("Option 15").performKeyInput { pressKey(Key.DirectionDown) }
         ui.onNodeWithContentDescription("Option 16").assertIsFocused().assertIsDisplayed()
-        ui.onNodeWithContentDescription("Option 16").performKeyInput { pressKey(Key.Back) }
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.waitForIdle()
         ui.runOnIdle { assertTrue(closed) }
     }
 }
