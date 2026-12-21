@@ -34,7 +34,6 @@ jobs:
           sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'platform-tools' 'emulator' 'system-images;android-34;android-tv;x86'
           test -e /dev/kvm
           sudo chmod a+rw /dev/kvm
-          echo no | avdmanager create avd -n lumen-review -k 'system-images;android-34;android-tv;x86' --device tv_1080p
       - name: Build debug and instrumentation APKs
         run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Boot isolated TV and execute native tests
@@ -44,10 +43,21 @@ jobs:
           set -euo pipefail
           mkdir -p native-review
           serial=emulator-5560
+          export ANDROID_USER_HOME="$RUNNER_TEMP/lumen-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n lumen-review -k 'system-images;android-34;android-tv;x86' --device tv_1080p -p "$ANDROID_AVD_HOME/lumen-review.avd"
+          test -f "$ANDROID_AVD_HOME/lumen-review.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx lumen-review
           "$ANDROID_HOME/emulator/emulator" -avd lumen-review -port 5560 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 >native-review/emulator.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          timeout 240 adb -s "$serial" wait-for-device
+          for attempt in {1..48}; do
+            if ! kill -0 "$pid" 2>/dev/null; then cat native-review/emulator.log; exit 1; fi
+            if adb -s "$serial" get-state 2>/dev/null | grep -qx device; then break; fi
+            sleep 5
+          done
+          adb -s "$serial" get-state
           timeout 300 bash -c 'until [[ $(adb -s emulator-5560 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 5; done'
           adb -s "$serial" shell wm size 1920x1080
           adb -s "$serial" shell wm density 320
