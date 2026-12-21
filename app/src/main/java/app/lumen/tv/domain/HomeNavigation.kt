@@ -1,7 +1,7 @@
 package app.lumen.tv.domain
 
 /** The visual order of independently scrollable sections. */
-internal enum class HomeSection { Header, Favorites, Featured, Programs, Explore, Quick }
+internal enum class HomeSection { Header, Gallery, Favorites, Featured, Programs, Scenes, Explore, Quick }
 
 internal data class HomeNavRow(val section: HomeSection, val targets: List<FocusTarget>)
 
@@ -34,4 +34,22 @@ internal fun homeNavigationTarget(
         next += step
     }
     return null
+}
+
+/** Gallery follows the visual order; empty rows have no navigation targets.
+ * Artwork load and focus changes do not affect this graph. */
+internal fun galleryRows(
+    favorites: List<AppTile>,
+    programs: List<WatchNextItem>,
+    scenes: List<WallpaperChoice>,
+    moreApps: List<AppTile>,
+    inputs: List<HdmiInput>,
+): List<HomeNavRow> = mutableListOf<HomeNavRow>().apply {
+    add(HomeNavRow(HomeSection.Header, listOf(FocusTarget.Hdmi, FocusTarget.Settings)))
+    add(HomeNavRow(HomeSection.Gallery, listOf(FocusTarget.ScenePicker)))
+    add(HomeNavRow(HomeSection.Favorites, favorites.map { FocusTarget.App(it.id) } + FocusTarget.AllApps))
+    if (programs.isNotEmpty()) add(HomeNavRow(HomeSection.Programs, programs.map { FocusTarget.Program(it.id) }))
+    if (scenes.isNotEmpty()) add(HomeNavRow(HomeSection.Scenes, scenes.map { FocusTarget.Scene(it) }))
+    if (moreApps.isNotEmpty()) add(HomeNavRow(HomeSection.Explore, moreApps.map { FocusTarget.ExploreApp(it.id) }))
+    add(HomeNavRow(HomeSection.Quick, inputs.map { FocusTarget.Input(it.id) } + FocusTarget.QuickWallpaper))
 }

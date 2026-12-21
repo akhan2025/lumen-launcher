@@ -77,7 +77,7 @@ internal fun AppRail(
     }
 }
 
-internal val GalleryCardRadius = 8.dp
+internal val GalleryCardRadius = 10.dp
 
 @Composable
 internal fun RailHeading(title: String, margin: Dp) {

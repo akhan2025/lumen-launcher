@@ -7,30 +7,26 @@ internal data class HomeLayout(
     val videoWidth: Float,
     val sectionGap: Float,
     val top: Float,
-    val shelfHeight: Float,
+    val headerHeight: Float,
+    val sceneHeight: Float,
 )
 
-// Gallery layout: the first screen prioritizes the launch deck and large image.
-// Up Next previews the next section rather than forcing every rail into one
-// crowded viewport; minimum-distance row reveal is unchanged.
+// The wallpaper is the editorial hero. Fit the full Favorites deck and keep
+// the next heading visible, while leaving lower content to D-pad scrolling.
 internal fun homeLayout(width: Float, height: Float, hasPrograms: Boolean = true): HomeLayout {
-    val margin = (width * .065f).coerceAtMost(96f)
+    val margin = (width * .05f).coerceAtMost(96f)
     val gap = (width * .014f).coerceIn(8f, 20f)
     val appWidth = (width - margin * 2 - gap * 5) / 6
     val videoWidth = minOf((width - margin * 2 - gap * 3) / 4, height * .37f)
     val top = (height * .018f).coerceIn(6f, 18f)
     val sectionGap = (height * .029f).coerceIn(9f, 26f)
-    // At a typical TV viewport, the media stage measures ~220dp high.
-    // Fit the artwork to its slot; do not alter geometry when focus moves.
-    val shelfHeight = if (hasPrograms) {
-        val desired = minOf(height * .41f, (width - margin * 2) * .55f * 9f / 16f)
-        // Keep all the feature visible after the launch deck, even on smaller screens.
-        val room = height - top - 48f - (appWidth * 9f / 16f + 46f) - sectionGap * 1.5f - 14f
-        minOf(desired, room).coerceAtLeast(84f)
-    } else {
-        (height * .19f).coerceIn(48f, 180f)
-    }
-    return HomeLayout(margin, gap, appWidth, videoWidth, sectionGap, top, shelfHeight)
+    val headerHeight = (height * .105f).coerceIn(48f, 76f)
+    val appRail = 38f + appWidth * 9f / 16f
+    val nextHeading = if (hasPrograms) 24f + sectionGap else 0f
+    val room = height - top - headerHeight - appRail - sectionGap / 2 - nextHeading
+    val sceneHeight = minOf(height * (if (hasPrograms) .35f else .42f), room)
+        .coerceIn(90f, 380f)
+    return HomeLayout(margin, gap, appWidth, videoWidth, sectionGap, top, headerHeight, sceneHeight)
 }
 
 /**

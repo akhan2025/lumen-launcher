@@ -135,17 +135,16 @@ private fun decodeWallpaper(context: Context, choice: WallpaperChoice): ImageBit
         // scrim over the wallpaper on every focus-animation frame.
         val paint = Paint(Paint.DITHER_FLAG).apply {
             shader = LinearGradient(0f, 0f, 0f, bitmap.height.toFloat(),
-                intArrayOf(0x73080F19, 0x57080F19, 0x76081019, 0xC905090E.toInt()),
-                floatArrayOf(0f, .36f, .61f, 1f), Shader.TileMode.CLAMP)
+                intArrayOf(0x65060A10, 0x20060A10, 0x85060A10.toInt(), 0xFA080C10.toInt(), 0xFF080C10.toInt()),
+                floatArrayOf(0f, .25f, .52f, .82f, 1f), Shader.TileMode.CLAMP)
         }
         val canvas = Canvas(bitmap)
         canvas.drawRect(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), paint)
-        // The open editorial text sits to the right of media art. Grade that
-        // edge into cool charcoal once at decode time, keeping the photo alive
-        // on the left instead of placing generic dark rectangles over it.
+        // Grade behind the left-aligned editorial scene name. The middle and
+        // upper-right retain more of the photograph; no per-frame scrim.
         paint.shader = LinearGradient(0f, 0f, bitmap.width.toFloat(), 0f,
-            intArrayOf(0x00070D16, 0x00070D16, 0x32070D16, 0x84070D16.toInt()),
-            floatArrayOf(0f, .40f, .68f, 1f), Shader.TileMode.CLAMP)
+            intArrayOf(0x70070D16, 0x24070D16, 0x00070D16),
+            floatArrayOf(0f, .48f, 1f), Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), paint)
         bitmap.setHasAlpha(false)
         bitmap.asImageBitmap()

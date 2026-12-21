@@ -5,104 +5,87 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class HomeNavigationTest {
-    private val apps = (1..12).map { FocusTarget.App("app$it") } + FocusTarget.AllApps
-    private val programs = (1L..15L).map { FocusTarget.Program(it) }
-    private fun next(
-        current: FocusTarget,
-        direction: HomeDirection,
-        lastApp: FocusTarget? = null,
-        lastProgram: FocusTarget? = null,
-        hasFeatured: Boolean = true,
-        appTargets: List<FocusTarget> = apps,
-        programTargets: List<FocusTarget> = programs,
-        exploreTargets: List<FocusTarget> = emptyList(),
-        quickTargets: List<FocusTarget> = emptyList(),
-        lastExplore: FocusTarget? = null,
-        lastQuick: FocusTarget? = null,
-    ) = homeNavigationTarget(current, direction, listOf(
-        HomeNavRow(HomeSection.Header, listOf(FocusTarget.Hdmi, FocusTarget.Settings)),
-        HomeNavRow(HomeSection.Favorites, appTargets),
-        HomeNavRow(HomeSection.Featured, if (hasFeatured) listOf(FocusTarget.Featured) else emptyList()),
-        HomeNavRow(HomeSection.Programs, programTargets),
-        HomeNavRow(HomeSection.Explore, exploreTargets),
-        HomeNavRow(HomeSection.Quick, quickTargets),
-    ), mutableMapOf<HomeSection, FocusTarget>().apply {
-        lastApp?.let { put(HomeSection.Favorites, it) }
-        lastProgram?.let { put(HomeSection.Programs, it) }
-        lastExplore?.let { put(HomeSection.Explore, it) }
-        lastQuick?.let { put(HomeSection.Quick, it) }
-    })
+    private val apps = (1..12).map { AppTile("app$it", "App $it", "app$it/.Main") }
+    private val appTargets = apps.map { FocusTarget.App(it.id) } + FocusTarget.AllApps
+    private val programs = (1L..15L).map {
+        WatchNextItem(it, "test", "Program $it", null, null, 0L, 0L, "", 0L)
+    }
+    private val programTargets = programs.map { FocusTarget.Program(it.id) }
+    private val scenes = listOf(WallpaperChoice.Alpine, WallpaperChoice.Monet, WallpaperChoice.Dolomites)
+    private val sceneTargets = scenes.map { FocusTarget.Scene(it) }
+    private val more = listOf(AppTile("other1", "Other 1", "other1/.Main"), AppTile("other2", "Other 2", "other2/.Main"))
+    private val inputs = listOf(HdmiInput("hdmi1", "HDMI 1"))
 
-    @Test
-    fun horizontalStepsReachAllAppsAndLastWatchNextBeyondVisibleItems() {
-        var app = apps.first()
-        repeat(apps.size - 1) { app = next(app, HomeDirection.Right)!! }
+    private fun rows(
+        favorites: List<AppTile> = apps,
+        media: List<WatchNextItem> = programs,
+        photos: List<WallpaperChoice> = emptyList(),
+        extraApps: List<AppTile> = emptyList(),
+    ) = galleryRows(favorites, media, photos, extraApps, inputs)
+
+    private fun next(current: FocusTarget, direction: HomeDirection,
+                     graph: List<HomeNavRow> = rows(),
+                     history: Map<HomeSection, FocusTarget> = emptyMap()) =
+        homeNavigationTarget(current, direction, graph, history)
+
+    @Test fun galleryFollowsVisualOrderAndOmitsUnavailableContent() {
+        assertEquals(listOf(HomeSection.Header, HomeSection.Gallery, HomeSection.Favorites,
+            HomeSection.Programs, HomeSection.Scenes, HomeSection.Explore, HomeSection.Quick),
+            rows(photos = scenes, extraApps = more).map { it.section })
+        assertEquals(listOf(HomeSection.Header, HomeSection.Gallery, HomeSection.Favorites, HomeSection.Quick),
+            rows(media = emptyList()).map { it.section })
+        assertEquals(FocusTarget.AllApps, next(FocusTarget.ScenePicker, HomeDirection.Down,
+            rows(favorites = emptyList(), media = emptyList())))
+    }
+
+    @Test fun horizontalStepsReachAllAppsAndLastWatchNextBeyondVisibleItems() {
+        var app = appTargets.first()
+        repeat(appTargets.size - 1) { app = next(app, HomeDirection.Right)!! }
         assertEquals(FocusTarget.AllApps, app)
         assertNull(next(app, HomeDirection.Right))
-        assertEquals(apps[apps.lastIndex - 1], next(app, HomeDirection.Left))
-
-        var program = programs.first() as FocusTarget
-        repeat(programs.size - 1) { program = next(program, HomeDirection.Right)!! }
-        assertEquals(programs.last(), program)
+        assertEquals(appTargets[appTargets.lastIndex - 1], next(app, HomeDirection.Left))
+        var program: FocusTarget = programTargets.first()
+        repeat(programTargets.size - 1) { program = next(program, HomeDirection.Right)!! }
+        assertEquals(programTargets.last(), program)
         assertNull(next(program, HomeDirection.Right))
-        assertEquals(programs[programs.lastIndex - 1], next(program, HomeDirection.Left))
     }
 
-    @Test
-    fun verticalNavigationRetainsBothRailPositionsAndAllowsHorizontalMoves() {
-        val app = apps[9]
-        val program = programs[8]
-        assertEquals(FocusTarget.Featured, next(app, HomeDirection.Down))
-        assertEquals(program, next(FocusTarget.Featured, HomeDirection.Down, lastProgram = program))
-        assertEquals(programs[9], next(program, HomeDirection.Right))
-        assertEquals(FocusTarget.Featured, next(program, HomeDirection.Up))
-        assertEquals(app, next(FocusTarget.Featured, HomeDirection.Up, lastApp = app))
-        assertEquals(apps[10], next(app, HomeDirection.Right))
-        assertEquals(FocusTarget.Settings, next(app, HomeDirection.Up))
-        assertEquals(app, next(FocusTarget.Settings, HomeDirection.Down, lastApp = app))
+    @Test fun headerAndScenePickerAreReachableWithoutChangingFavoritesFocus() {
+        val app = appTargets[9]
+        assertEquals(FocusTarget.ScenePicker, next(app, HomeDirection.Up))
+        assertEquals(FocusTarget.Settings, next(FocusTarget.ScenePicker, HomeDirection.Up))
+        assertEquals(FocusTarget.ScenePicker, next(FocusTarget.Hdmi, HomeDirection.Down))
+        assertEquals(app, next(FocusTarget.ScenePicker, HomeDirection.Down,
+            history = mapOf(HomeSection.Favorites to app)))
     }
 
-    @Test
-    fun removedRailTargetsAndMissingFeaturedContentFallBackSafely() {
-        val removed = FocusTarget.App("removed")
-        assertEquals(FocusTarget.Settings, next(FocusTarget.AllApps, HomeDirection.Up, hasFeatured = false))
-        assertEquals(FocusTarget.AllApps, next(FocusTarget.Settings, HomeDirection.Down,
-            lastApp = removed, hasFeatured = false, appTargets = listOf(FocusTarget.AllApps)))
-        assertEquals(programs.first(), next(FocusTarget.Featured, HomeDirection.Down, lastProgram = FocusTarget.Program(-1)))
-        assertNull(next(apps.first(), HomeDirection.Down, hasFeatured = false, programTargets = emptyList()))
-        assertEquals(FocusTarget.AllApps, next(FocusTarget.Featured, HomeDirection.Up,
-            lastApp = removed, appTargets = listOf(FocusTarget.AllApps)))
-        assertEquals(FocusTarget.AllApps, next(programs.first(), HomeDirection.Up,
-            hasFeatured = false, lastApp = removed, appTargets = listOf(FocusTarget.AllApps)))
-    }
-    @Test
-    fun headerImmediatelyPrecedesFavoritesAndMissingFeatureIsSkipped() {
-        val app = apps[4]
-        assertEquals(FocusTarget.Settings, next(app, HomeDirection.Up))
-        assertEquals(app, next(FocusTarget.Settings, HomeDirection.Down, lastApp = app))
-        assertEquals(FocusTarget.Featured, next(app, HomeDirection.Down))
-        assertEquals(app, next(FocusTarget.Featured, HomeDirection.Up, lastApp = app))
-        assertEquals(programs.first(), next(app, HomeDirection.Down, hasFeatured = false))
-        assertEquals(app, next(programs.first(), HomeDirection.Up, hasFeatured = false, lastApp = app))
+    @Test fun verticalNavigationRetainsAppAndProgramRailPositions() {
+        val app = appTargets[9]
+        val program = programTargets[8]
+        assertEquals(program, next(app, HomeDirection.Down,
+            history = mapOf(HomeSection.Programs to program)))
+        assertEquals(programTargets[9], next(program, HomeDirection.Right))
+        assertEquals(app, next(program, HomeDirection.Up, history = mapOf(HomeSection.Favorites to app)))
     }
 
-    @Test
-    fun newRailsAreIndependentAndEmptyRailsAreSkipped() {
-        val explore = listOf(FocusTarget.ExploreApp("other1"), FocusTarget.ExploreApp("other2"))
-        val quick = listOf(FocusTarget.Input("hdmi1"), FocusTarget.QuickWallpaper)
-        assertEquals(explore.first(), next(programs.last(), HomeDirection.Down,
-            exploreTargets = explore, quickTargets = quick))
-        assertEquals(explore.last(), next(explore.first(), HomeDirection.Right,
-            exploreTargets = explore, quickTargets = quick))
-        assertEquals(quick.last(), next(explore.last(), HomeDirection.Down,
-            exploreTargets = explore, quickTargets = quick, lastQuick = quick.last()))
-        assertEquals(explore.last(), next(quick.last(), HomeDirection.Up,
-            exploreTargets = explore, quickTargets = quick, lastExplore = explore.last()))
-        assertEquals(quick.first(), next(apps.first(), HomeDirection.Down,
-            hasFeatured = false, programTargets = emptyList(), quickTargets = quick))
-        assertEquals(apps.last(), next(quick.first(), HomeDirection.Up,
-            lastApp = apps.last(), hasFeatured = false, programTargets = emptyList(), quickTargets = quick))
-        assertNull(next(quick.last(), HomeDirection.Down, quickTargets = quick))
+    @Test fun scenesRestoreTheirOwnHorizontalFocusAndCanSkipMissingPrograms() {
+        val graph = rows(photos = scenes, extraApps = more)
+        val selected = sceneTargets[1]
+        assertEquals(sceneTargets.first(), next(programTargets.last(), HomeDirection.Down, graph))
+        assertEquals(sceneTargets.last(), next(selected, HomeDirection.Right, graph))
+        assertEquals(FocusTarget.ExploreApp("other1"), next(selected, HomeDirection.Down, graph))
+        assertEquals(selected, next(FocusTarget.ExploreApp("other1"), HomeDirection.Up, graph,
+            mapOf(HomeSection.Scenes to selected)))
+        assertEquals(sceneTargets.first(), next(appTargets.first(), HomeDirection.Down,
+            rows(media = emptyList(), photos = scenes)))
     }
 
+    @Test fun missingFocusTargetsFallbackAndEmptyRowsAreSkipped() {
+        val graph = rows(media = emptyList(), favorites = emptyList())
+        assertEquals(FocusTarget.AllApps, next(FocusTarget.ScenePicker, HomeDirection.Down, graph,
+            mapOf(HomeSection.Favorites to FocusTarget.App("removed"))))
+        assertEquals(FocusTarget.Input("hdmi1"), next(FocusTarget.AllApps, HomeDirection.Down, graph))
+        assertEquals(FocusTarget.QuickWallpaper, next(FocusTarget.Input("hdmi1"), HomeDirection.Right, graph))
+        assertNull(next(FocusTarget.QuickWallpaper, HomeDirection.Down, graph))
+    }
 }

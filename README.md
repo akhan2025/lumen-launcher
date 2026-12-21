@@ -7,9 +7,9 @@ A native, D-pad-first launcher for Android TV and Google TV. Built in Kotlin wit
 ## What it does
 
 - Favorites-first app deck, all apps, usage-aware ordering and reversible app hiding.
-- Featured playback and an Up Next rail from the system Watch Next provider, with progress where the provider publishes it.
+- Up Next from the system Watch Next provider, with progress and time remaining where published.
 - HDMI shortcuts, TV settings, and persistent clock.
-- A clean photographic canvas, local wallpaper choices and optional rotation.
+- An editorial wallpaper masthead, browsable local Scenes, and optional idle rotation.
 - Optional narrow Home redirect for the tested Sony firmware where selecting a native replacement Home is not sufficient.
 
 It does **not** provide a streaming service, fetch catalog recommendations, collect analytics, require an account, or operate a backend. It cannot guarantee that every streaming app publishes Watch Next data or supports resuming a title.

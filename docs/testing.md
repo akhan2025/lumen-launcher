@@ -18,6 +18,21 @@ With the Android SDK configured:
 
 The included Compose instrumentation suite can be executed on a compatible Android TV emulator or owned, authorized TV targeting the debug test APK. Building an instrumentation APK does not execute its tests. Record the device and results separately if you run them.
 
+## Gallery design checks
+
+The Home screen's wallpaper masthead, Favorites, Up Next, optional local Scenes,
+More apps and Quick access rails share a single logical D-pad graph. Start at the
+first favorite; Up reaches Change scene, then the fixed HDMI and Settings
+controls. Down reaches the next available content row. Verify that scene labels
+track the actual decoded wallpaper, optional rails disappear when empty, and
+horizontal navigation never moves the page or the header. Test photo selection
+using tiny synthetic JPEG fixtures on a dedicated emulator only.
+
+For local builds, configure a JDK 17, SDK platform 35 and build-tools 34.0.0,
+then run the build gate above. It performs no ADB commands and does not need an
+emulator or television. Native frame timing and Sony-specific behavior remain
+separate acceptance criteria.
+
 ## Physical acceptance
 
 Use the [install and recovery process](installation.md) on a supported/known TV. Before claiming support for another device or firmware, confirm:

@@ -36,6 +36,9 @@ import app.lumen.tv.BuildConfig
 import app.lumen.tv.HomeActions
 import app.lumen.tv.HomeEvent
 import app.lumen.tv.domain.*
+import app.lumen.tv.data.WallpaperFiles
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
@@ -85,8 +88,7 @@ private fun railRevealDistance(state: LazyListState, index: Int): Float? {
 
 @Composable
 fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
-    val focusedState = remember { mutableStateOf<FocusTarget>(initialHomeFocus(state)) }
-    var focused by focusedState
+    var focused by remember { mutableStateOf<FocusTarget>(initialHomeFocus(state)) }
     var actualFocus by remember { mutableStateOf<FocusTarget?>(null) }
     var navigationEpoch by remember { mutableIntStateOf(0) }
     var followFirstApp by remember(homeResetToken) { mutableStateOf(true) }
@@ -102,6 +104,7 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
     var pageOffset by remember { mutableIntStateOf(0) }
     var pageMaxOffset by remember { mutableIntStateOf(-1) }
     val programList = rememberLazyListState()
+    val sceneList = rememberLazyListState()
     val exploreList = rememberLazyListState()
     val quickList = rememberLazyListState()
     var bodyHeight by remember { mutableIntStateOf(0) }
@@ -109,16 +112,17 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
     val favorites = remember(state.apps, state.prefs) { favoriteApps(state) }
     val favoriteIds = remember(favorites) { favorites.mapTo(mutableSetOf()) { it.id } }
     val moreApps = remember(state.apps, favoriteIds) { state.apps.filterNot { it.id in favoriteIds } }
-    val hasFeatured = featuredProgram(state) != null
-    val rows = remember(favorites, state.programs, moreApps, state.inputs, hasFeatured) {
-        buildList {
-            add(HomeNavRow(HomeSection.Header, listOf(FocusTarget.Hdmi, FocusTarget.Settings)))
-            add(HomeNavRow(HomeSection.Favorites, favorites.map { FocusTarget.App(it.id) } + FocusTarget.AllApps))
-            add(HomeNavRow(HomeSection.Featured, if (hasFeatured) listOf(FocusTarget.Featured) else emptyList()))
-            if (state.programs.isNotEmpty()) add(HomeNavRow(HomeSection.Programs, state.programs.map { FocusTarget.Program(it.id) }))
-            if (moreApps.isNotEmpty()) add(HomeNavRow(HomeSection.Explore, moreApps.map { FocusTarget.ExploreApp(it.id) }))
-            add(HomeNavRow(HomeSection.Quick, state.inputs.map { FocusTarget.Input(it.id) } + FocusTarget.QuickWallpaper))
+    val galleryContext = LocalContext.current.applicationContext
+    var scenes by remember(galleryContext) { mutableStateOf<List<WallpaperChoice>>(emptyList()) }
+    // The user may seed an optional photo pack while Home is off-screen.
+    // Refresh on the next Home entry, never on a directional key or focus change.
+    LaunchedEffect(galleryContext, state.loaded, homeResetToken) {
+        if (state.loaded) scenes = withContext(Dispatchers.IO) {
+            WallpaperFiles.available(galleryContext).filterNot { it == WallpaperChoice.Gradient }
         }
+    }
+    val rows = remember(favorites, state.programs, scenes, moreApps, state.inputs) {
+        galleryRows(favorites, state.programs, scenes, moreApps, state.inputs)
     }
     val targetList = remember(rows) { rows.flatMap { it.targets } }
     val targetRequesters = targetList.map { key(it) { remember { FocusRequester() } } }
@@ -127,6 +131,7 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
     fun listFor(section: HomeSection): LazyListState? = when (section) {
         HomeSection.Favorites -> appList
         HomeSection.Programs -> programList
+        HomeSection.Scenes -> sceneList
         HomeSection.Explore -> exploreList
         HomeSection.Quick -> quickList
         else -> null
@@ -181,7 +186,7 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
     }
     fun closePanel() {
         when (val current = panel) {
-            Panel.Wallpaper -> if (focused == FocusTarget.QuickWallpaper) dismiss() else panel = Panel.Settings
+            Panel.Wallpaper -> if (focused == FocusTarget.QuickWallpaper || focused == FocusTarget.ScenePicker) dismiss() else panel = Panel.Settings
             Panel.HiddenApps, Panel.Rotation -> panel = Panel.Settings
             is Panel.App -> if (current.fromGrid) panel = Panel.AllApps(current.tile.id) else dismiss()
             else -> dismiss()
@@ -407,11 +412,11 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
         // The content may extend beyond the viewport. Preserve the fixed
         // wallpaper and reveal lower sections as the viewer navigates down;
         // don't compress both rails merely to fit every tile on one screen.
-        val shelfHeight = dimensions.shelfHeight.dp
+        val sceneHeight = dimensions.sceneHeight.dp
         Column(Modifier.fillMaxSize().padding(top = top)) {
             // Fixed system chrome; no change to the header's D-pad targets or the body viewport.
             HomeHeader(
-                margin, anchor, ::recordFocused,
+                margin, dimensions.headerHeight.dp, anchor, ::recordFocused,
                 onHdmi = { openPanel(Panel.Inputs) },
                 onSettings = { openPanel(Panel.Settings) },
             )
@@ -427,23 +432,31 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
                     modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
                     content = {
                     Column(Modifier.fillMaxWidth().padding(bottom = top)) {
+                    Column(rowModifier(HomeSection.Gallery)) {
+                        GalleryMasthead(
+                            choice = wallpaperState.choice,
+                            modifier = Modifier.fillMaxWidth().height(sceneHeight).padding(horizontal = margin),
+                            height = sceneHeight,
+                            pickerModifier = anchor(FocusTarget.ScenePicker),
+                            onPickerFocus = { recordFocused(FocusTarget.ScenePicker) },
+                            onPicker = { openPanel(Panel.Wallpaper) },
+                        )
+                    }
                     Column(rowModifier(HomeSection.Favorites).padding(top = sectionGap / 2)) {
                         AppRail(favorites, actions, appList, appWidth, margin, gap, anchor,
                             ::recordFocused, { openPanel(Panel.App(it)) },
                             { openPanel(Panel.AllApps()) })
                     }
-                    Column(rowModifier(HomeSection.Featured).padding(top = sectionGap)) {
-                        FocusedShelf(state, focusedState, actions,
-                            Modifier.fillMaxWidth().padding(horizontal = margin).height(shelfHeight),
-                            shelfHeight, wallpaper != null,
-                            featuredModifier = if (hasFeatured) anchor(FocusTarget.Featured) else Modifier,
-                            onFeaturedFocus = { recordFocused(FocusTarget.Featured) },
-                            onFeaturedClick = actions::launchProgram)
-                    }
                     if (state.programs.isNotEmpty()) {
                         Column(rowModifier(HomeSection.Programs).padding(top = sectionGap)) {
                             WatchNextRail(state.programs, actions, programList, videoWidth, margin, gap, anchor,
                                 allowOnlineArtwork, ::recordFocused)
+                        }
+                    }
+                    if (scenes.isNotEmpty()) {
+                        Column(rowModifier(HomeSection.Scenes).padding(top = sectionGap)) {
+                            GalleryScenesRail(scenes, wallpaperState.choice, sceneList, videoWidth, margin, gap,
+                                anchor, ::recordFocused, actions::setWallpaper)
                         }
                     }
                     if (moreApps.isNotEmpty()) {

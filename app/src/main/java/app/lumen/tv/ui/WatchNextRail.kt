@@ -59,33 +59,37 @@ internal fun WatchNextRail(
  */
 @Composable
 private fun ProgramCaption(program: WatchNextItem) {
-    Column(Modifier.fillMaxWidth().height(26.dp).padding(start = 2.dp, end = 2.dp, top = 3.dp)) {
-        Text(
-            program.title,
-            modifier = Modifier.fillMaxWidth().height(20.dp),
-            color = Color(0xFFF1F3F7),
-            style = MaterialTheme.typography.titleMedium,
-            fontSize = 15.sp,
-            lineHeight = 19.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(1.dp))
-        if (program.durationMs > 0L && program.positionMs >= 0L) {
-            val progress = (program.positionMs.toFloat() / program.durationMs).coerceIn(0f, 1f)
-            val lineShape = remember { RoundedCornerShape(1.dp) }
-            Box(
-                Modifier.fillMaxWidth().height(2.dp)
-                    .background(Color.White.copy(alpha = .18f), lineShape),
-            ) {
-                if (progress > 0f) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(progress)
-                        .background(Color(0xFFE5CA9E), lineShape))
-                }
+    val duration = program.durationMs
+    val position = program.positionMs.coerceAtLeast(0L)
+    val remaining = (duration - position.coerceAtMost(duration.coerceAtLeast(0L))).coerceAtLeast(0L)
+    Column(Modifier.fillMaxWidth().height(33.dp).padding(start = 2.dp, end = 2.dp, top = 4.dp)) {
+        if (duration > 0L && program.positionMs >= 0L) {
+            val progress = (position.toDouble() / duration).toFloat().coerceIn(0f, 1f)
+            val lineShape = remember { RoundedCornerShape(2.dp) }
+            Box(Modifier.fillMaxWidth().height(3.dp)
+                .background(Color.White.copy(alpha = .19f), lineShape)) {
+                if (progress > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(progress)
+                    .background(Color(0xFFE5CA9E), lineShape))
             }
         } else {
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                program.title,
+                modifier = Modifier.weight(1f),
+                color = Color(0xFFF1F3F7),
+                style = MaterialTheme.typography.titleMedium,
+                fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (duration > 0 && program.positionMs >= 0 && remaining > 0) {
+                Spacer(Modifier.width(5.dp))
+                Text("${(remaining - 1L) / 60_000L + 1L} min left",
+                    color = Color.White.copy(alpha = .69f), fontSize = 11.sp,
+                    maxLines = 1)
+            }
         }
     }
 }
