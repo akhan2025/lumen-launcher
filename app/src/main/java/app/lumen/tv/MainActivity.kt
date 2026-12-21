@@ -13,6 +13,7 @@ import app.lumen.tv.data.ArtworkLoader
 import app.lumen.tv.data.LaunchActions
 import app.lumen.tv.domain.AppTile
 import app.lumen.tv.domain.HdmiInput
+import app.lumen.tv.domain.HomePreset
 import app.lumen.tv.domain.WatchNextItem
 import app.lumen.tv.domain.WallpaperChoice
 import app.lumen.tv.domain.WallpaperRotation
@@ -45,6 +46,7 @@ class MainActivity : ComponentActivity() {
             override fun setWallpaperRotation(rotation: WallpaperRotation) =
                 model.changePreference(HomePreference.Rotation(rotation))
             override fun setOnlineArtwork(enabled: Boolean) = model.changePreference(HomePreference.OnlineArtwork(enabled))
+            override fun setHomePreset(preset: HomePreset) = model.changePreference(HomePreference.Preset(preset))
             override fun refresh() = model.refresh()
             override suspend fun appArtwork(tile: AppTile) = artwork.app(tile)
             override suspend fun programArtwork(item: WatchNextItem, allowOnline: Boolean) = artwork.program(item, allowOnline)

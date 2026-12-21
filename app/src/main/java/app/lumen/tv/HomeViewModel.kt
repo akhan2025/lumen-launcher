@@ -14,6 +14,7 @@ import app.lumen.tv.data.UsageSource
 import app.lumen.tv.data.WatchNextSource
 import app.lumen.tv.domain.AppTile
 import app.lumen.tv.domain.HdmiInput
+import app.lumen.tv.domain.HomePreset
 import app.lumen.tv.domain.HomeUiState
 import app.lumen.tv.domain.LaunchPreferences
 import app.lumen.tv.domain.WallpaperChoice
@@ -50,6 +51,7 @@ internal sealed class HomePreference {
     data class Unhide(val id: String) : HomePreference()
     data class Wallpaper(val choice: WallpaperChoice) : HomePreference()
     data class Rotation(val value: WallpaperRotation) : HomePreference()
+    data class Preset(val preset: HomePreset) : HomePreference()
     data class OnlineArtwork(val enabled: Boolean) : HomePreference()
     data class Favorite(val id: String, val favorite: Boolean, val fallbackIds: List<String>) : HomePreference()
     object ResetFavorites : HomePreference()
@@ -209,6 +211,7 @@ internal class HomeViewModel(
                                     is HomePreference.Unhide -> preferences.unhide(change.id)
                                     is HomePreference.Wallpaper -> preferences.setWallpaper(change.choice)
                                     is HomePreference.Rotation -> preferences.setWallpaperRotation(change.value)
+                                    is HomePreference.Preset -> preferences.setHomePreset(change.preset)
                                     is HomePreference.OnlineArtwork -> preferences.setOnlineArtwork(change.enabled)
                                     HomePreference.ResetPins -> preferences.resetPins()
                                     is HomePreference.Favorite -> preferences.setFavorite(change.id, change.favorite, change.fallbackIds)

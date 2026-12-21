@@ -4,11 +4,13 @@ import app.lumen.tv.data.UsageResult
 import app.lumen.tv.data.withAutomaticFavorites
 import app.lumen.tv.data.withFavorite
 import app.lumen.tv.data.withHiddenApp
+import app.lumen.tv.data.withHomePreset
 import app.lumen.tv.data.withUnhiddenApp
 import app.lumen.tv.data.withWallpaper
 import app.lumen.tv.data.withWallpaperRotation
 import app.lumen.tv.domain.AppTile
 import app.lumen.tv.domain.HdmiInput
+import app.lumen.tv.domain.HomePreset
 import app.lumen.tv.domain.LaunchPreferences
 import app.lumen.tv.domain.WallpaperChoice
 import app.lumen.tv.domain.WallpaperRotation
@@ -176,6 +178,39 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun presetSelectionSurvivesPreferenceObservationAndRefresh() = runTest {
+        val initial = LaunchPreferences(
+            pinned = listOf(tile.id),
+            hidden = setOf("hidden"),
+            wallpaper = WallpaperChoice.Coast,
+            onlineArtwork = true,
+            favorites = listOf(tile.id),
+            wallpaperRotation = WallpaperRotation.Daily,
+            wallpaperSelectionRevision = 7L,
+        )
+        preferences.value = initial
+        val model = HomeViewModel(sources(), backgroundScope)
+        model.refresh()
+        runCurrent()
+
+        model.changePreference(HomePreference.Preset(HomePreset.Cinema))
+        runCurrent()
+        model.refresh()
+        runCurrent()
+        assertEquals(initial.copy(homePreset = HomePreset.Cinema), model.state.value.prefs)
+        assertEquals(listOf(tile), model.state.value.apps)
+
+        model.changePreference(HomePreference.Preset(HomePreset.Essential))
+        runCurrent()
+        assertEquals(initial.copy(homePreset = HomePreset.Essential), model.state.value.prefs)
+
+        val recreated = HomeViewModel(sources(), backgroundScope)
+        recreated.refresh()
+        runCurrent()
+        assertEquals(initial.copy(homePreset = HomePreset.Essential), recreated.state.value.prefs)
+    }
+
+    @Test
     fun favoriteEditPreservesInitialSuggestionsAndResetRestoresAutomaticSelection() = runTest {
         val apps = (1..7).map { AppTile("app$it", "App $it", "app$it/.Main") }
         val model = HomeViewModel(sources(apps = { apps }), backgroundScope)
@@ -221,6 +256,7 @@ class HomeViewModelTest {
                 HomePreference.ResetFavorites -> preferences.value.withAutomaticFavorites()
                 is HomePreference.Wallpaper -> preferences.value.withWallpaper(change.choice)
                 is HomePreference.Rotation -> preferences.value.withWallpaperRotation(change.value)
+                is HomePreference.Preset -> preferences.value.withHomePreset(change.preset)
                 is HomePreference.OnlineArtwork -> preferences.value.copy(onlineArtwork = change.enabled)
                 else -> error("Unexpected preference: $change")
             }

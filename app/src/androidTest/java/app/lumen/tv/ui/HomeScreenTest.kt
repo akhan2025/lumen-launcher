@@ -70,6 +70,10 @@ class HomeScreenTest {
             calls += "wallpaper-rotation:" + rotation.id
             state.value = state.value.copy(prefs = state.value.prefs.copy(wallpaperRotation = rotation))
         }
+        override fun setHomePreset(preset: HomePreset) {
+            calls += "preset:" + preset.id
+            state.value = state.value.copy(prefs = state.value.prefs.copy(homePreset = preset))
+        }
         override fun setOnlineArtwork(enabled: Boolean) {
             calls += "online-artwork:$enabled"
             state.value = state.value.copy(prefs = state.value.prefs.copy(onlineArtwork = enabled))
@@ -542,6 +546,115 @@ class HomeScreenTest {
         tile("The Voyage").assertIsFocused()
         key(Key.DirectionUp)
         tile("Beta").assertIsFocused().assertIsDisplayed()
+    }
+
+
+    @Test fun selectingCinemaFromSettingsRestoresFocusToRealFeaturedProgram() {
+        start()
+        key(Key.DirectionUp)
+        tile("Change scene").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Settings").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.onNodeWithText("Home layout: Gallery").performClick()
+        tile("Gallery").assertIsFocused()
+        tile("Cinema").performClick()
+        tile("Resume featured").assertIsFocused().assertIsDisplayed()
+        ui.onNodeWithTag("cinema-feature-title").assertTextEquals("The Voyage")
+        val settings = tile("Settings").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        key(Key.DirectionRight)
+        tile("Details featured").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.onNode(hasContentDescription("Close") and hasAnyAncestor(isDialog())).performClick()
+        tile("Details featured").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("The Voyage").assertIsFocused().assertIsDisplayed()
+        key(Key.DirectionDown)
+        tile("Alpha").assertIsFocused().assertIsDisplayed()
+        assertEquals(settings, tile("Settings").fetchSemanticsNode().boundsInRoot)
+        assertEquals(listOf("preset:cinema"), calls)
+    }
+
+    @Test fun cinemaFallsBackToFavoritesWhenProviderContentDisappears() {
+        state.value = state.value.copy(prefs = state.value.prefs.copy(homePreset = HomePreset.Cinema))
+        start()
+        tile("Resume featured").assertIsFocused()
+        ui.runOnIdle { state.value = state.value.copy(programs = emptyList()) }
+        tile("Alpha").assertIsFocused().assertIsDisplayed()
+        tile("Change scene").assertExists()
+        tile("Resume featured").assertDoesNotExist()
+        key(Key.DirectionRight)
+        tile("Beta").assertIsFocused()
+    }
+
+    @Test fun essentialSidebarShortcutsAndRowsShareTheSameFocusGraph() {
+        state.value = state.value.copy(prefs = state.value.prefs.copy(homePreset = HomePreset.Essential))
+        start()
+        tile("Alpha").assertIsFocused()
+        val header = tile("HDMI").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val sidebar = tile("Home").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        key(Key.DirectionLeft)
+        tile("Home").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("All apps shortcut").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Watch next").assertIsFocused()
+        key(Key.DirectionCenter)
+        tile("The Voyage").assertIsFocused()
+        key(Key.DirectionLeft)
+        tile("Watch next").assertIsFocused()
+        key(Key.DirectionRight)
+        tile("The Voyage").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Alpha").assertIsFocused()
+        assertEquals(header, tile("HDMI").fetchSemanticsNode().boundsInRoot)
+        assertEquals(sidebar, tile("Home").fetchSemanticsNode().boundsInRoot)
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test fun essentialEmptyWatchNextShortcutCanReturnToItsOrigin() {
+        state.value = state.value.copy(programs = emptyList(),
+            prefs = state.value.prefs.copy(homePreset = HomePreset.Essential))
+        start()
+        key(Key.DirectionLeft)
+        key(Key.DirectionDown)
+        key(Key.DirectionDown)
+        tile("Watch next").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.onNodeWithText("Your apps have not published any continue-watching items.").assertExists()
+        ui.onNode(hasContentDescription("Close") and hasAnyAncestor(isDialog())).performClick()
+        tile("Watch next").assertIsFocused()
+        key(Key.DirectionRight)
+        tile("Alpha").assertIsFocused()
+    }
+
+    @Test fun essentialPersonalizeCanReturnToGalleryWithoutChangingFavorites() {
+        state.value = state.value.copy(prefs = state.value.prefs.copy(homePreset = HomePreset.Essential,
+            favorites = listOf(beta.id)))
+        start()
+        tile("Beta").assertIsFocused()
+        key(Key.DirectionLeft)
+        repeat(3) { key(Key.DirectionDown) }
+        tile("Personalize").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.onNodeWithText("Home layout: Essential").performClick()
+        tile("Essential").assertIsFocused()
+        tile("Gallery").performClick()
+        tile("Beta").assertIsFocused()
+        tile("Change scene").assertExists()
+        tile("Personalize").assertDoesNotExist()
+        assertEquals(listOf(beta.id), state.value.prefs.favorites)
+        assertEquals(listOf("preset:gallery"), calls)
+    }
+
+    @Test fun watchNextLongPressShowsDetailsAndResumeStillUsesProvider() {
+        start()
+        key(Key.DirectionDown)
+        tile("The Voyage").assertIsFocused()
+        tile("The Voyage").performSemanticsAction(SemanticsActions.OnLongClick)
+        ui.onNode(hasContentDescription("Resume") and hasAnyAncestor(isDialog())).performClick()
+        tile("The Voyage").assertIsFocused()
+        assertEquals(listOf("The Voyage"), calls)
     }
 
 }

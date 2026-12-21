@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.lumen.tv.domain.HomePreset
 import app.lumen.tv.domain.LaunchPreferences
 import app.lumen.tv.domain.WallpaperChoice
 import app.lumen.tv.domain.WallpaperRotation
@@ -27,6 +28,7 @@ private val Wallpaper = stringPreferencesKey("wallpaper")
 private val Rotation = stringPreferencesKey("wallpaper_rotation")
 private val WallpaperRevision = longPreferencesKey("wallpaper_selection_revision")
 private val OnlineArtwork = booleanPreferencesKey("online_artwork")
+private val Preset = stringPreferencesKey("home_preset")
 private val DefaultAppDeclutterApplied = booleanPreferencesKey("default_apps_decluttered")
 
 private object DefaultAppDeclutterMigration : DataMigration<Preferences> {
@@ -76,6 +78,7 @@ class PreferencesStore(context: Context) {
     suspend fun setWallpaper(choice: WallpaperChoice) = update { it.withWallpaper(choice) }
     suspend fun setWallpaperRotation(rotation: WallpaperRotation) = update { it.withWallpaperRotation(rotation) }
     suspend fun setOnlineArtwork(enabled: Boolean) = update { it.copy(onlineArtwork = enabled) }
+    suspend fun setHomePreset(preset: HomePreset) = update { it.withHomePreset(preset) }
 
     private suspend fun update(change: (LaunchPreferences) -> LaunchPreferences) {
         dataStore.edit { stored ->
@@ -89,6 +92,7 @@ class PreferencesStore(context: Context) {
             stored[Rotation] = updated.wallpaperRotation.id
             stored[WallpaperRevision] = updated.wallpaperSelectionRevision
             stored[OnlineArtwork] = updated.onlineArtwork
+            stored[Preset] = updated.homePreset.id
         }
     }
 }
@@ -105,6 +109,7 @@ private fun Preferences.toLaunchPreferences(): LaunchPreferences {
         favorites = favorites,
         wallpaperRotation = WallpaperRotation.fromId(this[Rotation]),
         wallpaperSelectionRevision = this[WallpaperRevision] ?: 0L,
+        homePreset = HomePreset.fromId(this[Preset]),
     )
 }
 

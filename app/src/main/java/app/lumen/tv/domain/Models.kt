@@ -51,6 +51,17 @@ enum class WallpaperRotation(val id: String, val label: String, val intervalMill
     }
 }
 
+/** Stable stored layout IDs; a missing or newer preference keeps the default Gallery. */
+enum class HomePreset(val id: String, val label: String) {
+    Gallery("gallery", "Gallery"),
+    Cinema("cinema", "Cinema"),
+    Essential("essential", "Essential");
+
+    companion object {
+        fun fromId(id: String?): HomePreset = values().firstOrNull { it.id == id } ?: Gallery
+    }
+}
+
 data class LaunchPreferences(
     val pinned: List<String>,
     val hidden: Set<String>,
@@ -61,6 +72,7 @@ data class LaunchPreferences(
     val wallpaperRotation: WallpaperRotation = WallpaperRotation.Hourly,
     // An explicit selection of the same saved photo still resets its rotation.
     val wallpaperSelectionRevision: Long = 0L,
+    val homePreset: HomePreset = HomePreset.Gallery,
 )
 
 data class WatchNextItem(

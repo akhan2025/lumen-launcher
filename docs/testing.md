@@ -18,27 +18,47 @@ With the Android SDK configured:
 
 The included Compose instrumentation suite can be executed on a compatible Android TV emulator or owned, authorized TV targeting the debug test APK. Building an instrumentation APK does not execute its tests. Record the device and results separately if you run them.
 
-## Gallery design checks
+## Multi-preset design checks
 
-The Home screen's wallpaper masthead, Favorites, Up Next, optional local Scenes,
-More apps and Quick access rails share a single logical D-pad graph. Start at the
-first favorite; Up reaches Change scene, then the fixed HDMI and Settings
-controls. Down reaches the next available content row. Verify that scene labels
-track the actual decoded wallpaper, optional rails disappear when empty, and
-horizontal navigation never moves the page or the header. Test photo selection
-using tiny synthetic JPEG fixtures on a dedicated emulator only.
+The same logical D-pad graph defines visual row order and focus targets. Use
+`Settings → Home layout` to switch between presets; the selected layout must
+persist while all other preferences stay intact.
+
+- **Gallery:** initial focus on the first Favorite or All apps. Up reaches
+  Change scene, then fixed HDMI/Settings; Down reaches the next available row.
+- **Cinema:** when Watch Next has a real program, initial focus is Resume on the
+  feature. Details and resume use the published program. Verify that losing
+  provider data falls back safely to the photo masthead and Favorites.
+- **Essential:** initial focus on Favorites, with Left at the first item moving
+  to the fixed sidebar. Right returns to the associated row, including row
+  history. Home returns to the top, All apps opens the app grid, Watch next
+  jumps to real programs (or an explicit empty panel), and Personalize opens
+  Settings. Up/Down inside the sidebar never scrolls the body.
+- **All modes:** verify rapid D-pad reversals, empty/long lists, fixed header
+  and sidebar geometry, correct focus on Back, and no page movement for a
+  wholly visible horizontal target. Provider art retains its aspect and
+  progress is shown only for valid metadata. Test photo selection using tiny
+  synthetic JPEG fixtures on a dedicated emulator only.
+
+Pure unit tests exercise row reachability across missing-content combinations,
+valid preset IDs, playback rules, panel focus and dimensions at compact and
+large viewports. Instrumentation tests cover actual Compose focus/selection,
+layout switching and dialogs. Compilation of these tests is not execution.
+For runtime validation, inspect screenshots and run the instrumentation suite
+on an explicitly authorized Android TV AVD; use the physical acceptance process
+for hardware-specific behavior and performance. Do not install or send input
+on a physical TV during development without separate authorization.
 
 For local builds, configure a JDK 17, SDK platform 35 and build-tools 34.0.0,
 then run the build gate above. It performs no ADB commands and does not need an
-emulator or television. Native frame timing and Sony-specific behavior remain
-separate acceptance criteria.
+emulator or television.
 
 ## Physical acceptance
 
 Use the [install and recovery process](installation.md) on a supported/known TV. Before claiming support for another device or firmware, confirm:
 
 - Safe margins, focus visibility and fast directional movement in all rows and settings; return from app launches and application menus.
-- Favorites, hiding/unhiding, pins and wallpaper persistence through app restarts.
+- Layout selection, favorites, hiding/unhiding, pins and wallpaper persistence through app restarts.
 - Available Watch Next demonstrates correct program launch and progress; missing provider data/artwork degrades gracefully.
 - HDMI shortcut behavior, TV settings, physical remote Home/Back/Input, voice search, casting and AirPlay (if supported by the hardware).
 - Actual Home dispatch from outside Lumen, including after reboot, and successful restoration of the prior Home and accessibility settings.

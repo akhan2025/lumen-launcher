@@ -8,13 +8,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
-// A restrained, translucent optical surface. No live backdrop blur or
-// offscreen compositing: the low-power TV draws a single gradient and rim.
+// A restrained optical surface: dark ink for legible text over varied
+// wallpapers, with a cooler top highlight and single warm-neutral rim.
+// Static draws only; no backdrop blur, shadows or offscreen compositing.
 private val GlassFill = Brush.verticalGradient(
-    listOf(Color(0xE3273545), Color(0xEC101923)),
+    listOf(Color(0xF0212B39), Color(0xF5101722)),
 )
 private val GlassRim = Brush.verticalGradient(
-    listOf(Color.White.copy(alpha = .32f), Color.White.copy(alpha = .09f)),
+    listOf(Color(0x70E2ECF5), Color(0x1BE2ECF5)),
 )
 
 internal fun Modifier.glassPanel(shape: Shape): Modifier =

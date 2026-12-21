@@ -2,17 +2,35 @@
 
 A native, D-pad-first launcher for Android TV and Google TV. Built in Kotlin with Jetpack Compose for TV, Lumen puts apps and your existing media ahead of recommendations, ads, or cloud accounts.
 
-> **Early public source release (0.1.0).** Developed and physically tested on a Sony BRAVIA XR-55X90J running Google TV / Android 12. Android 12 (API 31) or later and a TV supporting Leanback are required to install. Other models and firmware versions are not yet verified. The optional migration scripts are specifically designed around the tested Sony/Google TV environment. This is an independent project, not affiliated with Sony, Google or any media provider.
+> **Early public source release (0.1.0).** The original release was developed and physically tested on a Sony BRAVIA XR-55X90J running Google TV / Android 12. Android 12 (API 31) or later and a TV supporting Leanback are required to install. Other models and firmware versions are not yet verified. The optional migration scripts are specifically designed around the tested Sony/Google TV environment. New layouts need separate native runtime and device acceptance; a green build does not establish device performance. This is an independent project, not affiliated with Sony, Google or any media provider.
 
 ## What it does
 
-- Favorites-first app deck, all apps, usage-aware ordering and reversible app hiding.
-- Up Next from the system Watch Next provider, with progress and time remaining where published.
+- Favorites, all apps, usage-aware ordering and reversible app hiding.
+- Three selectable Home layouts that use the same local data, preferences and remote controls.
+- Up Next from the system Watch Next provider, with progress, time remaining and details where published. Press OK to resume; hold OK for details.
 - HDMI shortcuts, TV settings, and persistent clock.
 - An editorial wallpaper masthead, browsable local Scenes, and optional idle rotation.
 - Optional narrow Home redirect for the tested Sony firmware where selecting a native replacement Home is not sufficient.
 
 It does **not** provide a streaming service, fetch catalog recommendations, collect analytics, require an account, or operate a backend. It cannot guarantee that every streaming app publishes Watch Next data or supports resuming a title.
+
+## Home layouts
+
+Open **Settings → Home layout** with your TV remote to choose a layout. Gallery
+is the default, including for existing preferences saved before layout selection
+was introduced.
+
+| Layout | Experience |
+| --- | --- |
+| Gallery | Photo-led masthead, Favorites, Up Next, and local Scenes |
+| Cinema | Latest actual provider program, Resume and Details, then Up Next and Favorites; falls back to a wallpaper masthead if no program exists |
+| Essential | Compact app-first Home with fixed shortcut rail, ink-dark styling, and the same media and local photo access |
+
+Layout selection is local and does not reset favorites, hidden apps, wallpaper,
+rotation, or online artwork permission. Missing or unpublished media is never
+replaced with invented recommendations. The separately imported wallpaper pack
+stays optional; screen photos and media history must not be committed.
 
 ## Build
 

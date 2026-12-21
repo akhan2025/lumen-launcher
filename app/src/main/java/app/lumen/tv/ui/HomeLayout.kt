@@ -1,5 +1,7 @@
 package app.lumen.tv.ui
 
+import app.lumen.tv.domain.HomePreset
+
 internal data class HomeLayout(
     val margin: Float,
     val gap: Float,
@@ -9,24 +11,37 @@ internal data class HomeLayout(
     val top: Float,
     val headerHeight: Float,
     val sceneHeight: Float,
+    val sidebarWidth: Float = 0f,
 )
 
-// The wallpaper is the editorial hero. Fit the full Favorites deck and keep
-// the next heading visible, while leaving lower content to D-pad scrolling.
-internal fun homeLayout(width: Float, height: Float, hasPrograms: Boolean = true): HomeLayout {
-    val margin = (width * .05f).coerceAtMost(96f)
-    val gap = (width * .014f).coerceIn(8f, 20f)
-    val appWidth = (width - margin * 2 - gap * 5) / 6
-    val videoWidth = minOf((width - margin * 2 - gap * 3) / 4, height * .37f)
+// Layout metrics are preset-specific and independent of focus/art load.
+internal fun homeLayout(
+    width: Float, height: Float, hasPrograms: Boolean = true,
+    preset: HomePreset = HomePreset.Gallery,
+): HomeLayout {
+    val essential = preset == HomePreset.Essential
+    val sidebarWidth = if (essential) (width * .20f).coerceIn(128f, 180f) else 0f
+    val contentWidth = (width - sidebarWidth).coerceAtLeast(100f)
+    val margin = (contentWidth * .05f).coerceAtMost(96f)
+    val gap = (contentWidth * .014f).coerceIn(8f, 20f)
+    val appColumns = if (essential) if (contentWidth < 720f) 4 else 5 else 6
+    val mediaColumns = if (essential) 3 else 4
+    val appWidth = ((contentWidth - margin * 2 - gap * (appColumns - 1)) / appColumns).coerceAtLeast(1f)
+    val videoWidth = minOf((contentWidth - margin * 2 - gap * (mediaColumns - 1)) / mediaColumns,
+        height * (if (essential) .43f else .37f)).coerceAtLeast(1f)
     val top = (height * .018f).coerceIn(6f, 18f)
-    val sectionGap = (height * .029f).coerceIn(9f, 26f)
+    val sectionGap = (height * (if (essential) .024f else .029f)).coerceIn(9f, 26f)
     val headerHeight = (height * .105f).coerceIn(48f, 76f)
     val appRail = 38f + appWidth * 9f / 16f
     val nextHeading = if (hasPrograms) 24f + sectionGap else 0f
-    val room = height - top - headerHeight - appRail - sectionGap / 2 - nextHeading
-    val sceneHeight = minOf(height * (if (hasPrograms) .35f else .42f), room)
-        .coerceIn(90f, 380f)
-    return HomeLayout(margin, gap, appWidth, videoWidth, sectionGap, top, headerHeight, sceneHeight)
+    val galleryRoom = height - top - headerHeight - appRail - sectionGap / 2 - nextHeading
+    val sceneHeight = when {
+        essential -> 0f
+        preset == HomePreset.Cinema && hasPrograms ->
+            minOf(height * .46f, height - top - headerHeight - sectionGap - 24f).coerceIn(100f, 490f)
+        else -> minOf(height * (if (hasPrograms) .35f else .42f), galleryRoom).coerceIn(90f, 380f)
+    }
+    return HomeLayout(margin, gap, appWidth, videoWidth, sectionGap, top, headerHeight, sceneHeight, sidebarWidth)
 }
 
 /**
