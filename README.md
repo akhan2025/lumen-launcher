@@ -55,6 +55,19 @@ See [Testing](docs/testing.md) and [Contributing](CONTRIBUTING.md). The automate
 
 Please report suspected security issues privately as described in [Security](SECURITY.md). Include no real ADB addresses, hardware serials, key material, recovery snapshots or personal viewing data in reports.
 
+## Agent skills
+
+The repository includes reusable [Agent Skills](.agents/skills) for AI-assisted development and troubleshooting. In a compatible coding agent opened at the repository root, select a skill (for example, `$lumen-tv-ui` in Codex), or read its `SKILL.md` directly. They are workflow guides, not executable installers, and do not grant access to a TV or credentials.
+
+| Skill | When to use it |
+| --- | --- |
+| [`lumen-tv-ui`](.agents/skills/lumen-tv-ui/SKILL.md) | Improve TV layouts, cards, focus and remote navigation. |
+| [`lumen-build-test`](.agents/skills/lumen-build-test/SKILL.md) | Build APKs, run tests, verify manifests and debug CI. |
+| [`lumen-tv-device`](.agents/skills/lumen-tv-device/SKILL.md) | Stage, activate or restore an authorized TV safely. |
+| [`lumen-performance`](.agents/skills/lumen-performance/SKILL.md) | Diagnose jank and measure startup, rendering and memory. |
+| [`lumen-artwork-privacy`](.agents/skills/lumen-artwork-privacy/SKILL.md) | Work on wallpapers and media artwork without exposing private assets or viewing data. |
+| [`lumen-release-review`](.agents/skills/lumen-release-review/SKILL.md) | Review public changes, permissions, licensing and release readiness. |
+
 ## License
 
 Lumen's original source and artwork are available under the [MIT License](LICENSE). The bundled Inter fonts are separately licensed under the [SIL Open Font License](app/src/main/assets/licenses/Inter-OFL.txt). Android, AndroidX, other libraries, installed app artwork, and provider-published content remain subject to their respective licenses and terms. The license does not grant rights to third-party trademarks or media.
