@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -655,6 +656,46 @@ class HomeScreenTest {
         ui.onNode(hasContentDescription("Resume") and hasAnyAncestor(isDialog())).performClick()
         tile("The Voyage").assertIsFocused()
         assertEquals(listOf("The Voyage"), calls)
+    }
+
+    /** Native review frames from the same deterministic, non-personal content.
+     * The test uses the real Home composable; nothing is shipped in the app. */
+    @Test fun captureNativePresetReview() {
+        val apps = listOf("Video", "Music", "Movies", "Photos", "Games", "Live TV", "Radio", "Library")
+            .mapIndexed { i, label -> AppTile("demo$i", label, "demo$i/.Main") }
+        val programs = listOf("The Voyage", "Blue Horizon", "City at Night", "Wild Places")
+            .mapIndexed { i, label -> item.copy(id = i.toLong() + 10, title = label,
+                subtitle = "Episode ${i + 1}", positionMs = (i + 1) * 75000L,
+                lastEngagementMs = (10 - i).toLong()) }
+        state.value = state.value.copy(apps = apps, programs = programs,
+            prefs = state.value.prefs.copy(favorites = apps.take(6).map { it.id }))
+        val output = File(requireNotNull(ui.activity.getExternalFilesDir(null)), "lumen-native-review")
+        output.mkdirs()
+        start()
+        fun capture(name: String) {
+            ui.waitForIdle()
+            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            File(output, "$name.png").outputStream().use {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+        tile("Video").assertIsFocused().assertIsDisplayed()
+        capture("01-gallery-home")
+        key(Key.DirectionDown)
+        tile("The Voyage").assertIsFocused().assertIsDisplayed()
+        capture("02-gallery-watch-next")
+        ui.runOnIdle { state.value = state.value.copy(prefs = state.value.prefs.copy(homePreset = HomePreset.Cinema)) }
+        tile("Resume featured").assertIsFocused().assertIsDisplayed()
+        capture("03-cinema-home")
+        key(Key.DirectionDown)
+        tile("The Voyage").assertIsFocused().assertIsDisplayed()
+        capture("04-cinema-watch-next")
+        ui.runOnIdle { state.value = state.value.copy(prefs = state.value.prefs.copy(homePreset = HomePreset.Essential)) }
+        tile("Video").assertIsFocused().assertIsDisplayed()
+        capture("05-essential-home")
+        key(Key.DirectionLeft)
+        tile("Home").assertIsFocused()
+        capture("06-essential-sidebar")
     }
 
 }
