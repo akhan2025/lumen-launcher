@@ -1,0 +1,64 @@
+name: Android build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify Gradle wrapper
+        run: echo 'e996d452d2645e70c01c11143ca2d3742734a28da2bf61f25c82bdc288c9e637  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+      - name: Verify reversible launcher migration with fake ADB
+        run: |
+          for script in scripts/*.sh scripts/tests/*.sh; do bash -n "$script"; done
+          bash scripts/tests/test-launcher.sh
+      - name: Check source manifest
+        run: |
+          python3 scripts/tests/verify_manifest.py --source-only app/src/main/AndroidManifest.xml
+          python3 scripts/tests/verify_manifest_cases.py
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: 12266719
+          packages: ""
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - name: Verify and assemble debug APK
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:verifyDebugManifest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Check the assembled APK identity with the migration reader
+        run: python3 -c "from scripts.apk_identity import apk_package; assert apk_package('app/build/outputs/apk/debug/app-debug.apk') == 'app.lumen.tv'"
+      - name: Assemble optimized unsigned APK
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease
+          python3 -c "from scripts.apk_identity import apk_package; assert apk_package('app/build/outputs/apk/release/app-release-unsigned.apk') == 'app.lumen.tv'"
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 app/build/outputs/apk/release/app-release-unsigned.apk
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lumen-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lumen-release-unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7

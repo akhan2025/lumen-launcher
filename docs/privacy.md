@@ -1,0 +1,25 @@
+# Privacy and permissions
+
+Lumen is a local launcher with no account, first-party server, analytics, advertising SDK, or title-search service. It uses Android APIs and the app's own local storage.
+
+| Android permission / capability | Purpose |
+| --- | --- |
+| TV/Leanback package visibility | Discover installed, launchable TV apps and their artwork. |
+| `PACKAGE_USAGE_STATS` | Rank apps using Android's usage statistics; requires special usage access. |
+| `READ_TV_LISTINGS` | Read available Watch Next listings and provider playback metadata. |
+| `INTERNET` | Load optional provider-published HTTPS artwork. The manifest disallows cleartext traffic. |
+| Optional accessibility service | Work around manufacturer-specific Google TV Home dispatch on tested firmware. |
+
+The staging script requests usage and TV listings access explicitly for Android user 0. If a provider or firmware denies access, rows and artwork may be incomplete. App hiding changes Lumen's own UI, not the installed apps.
+
+## Artwork
+
+Lumen first tries accessible local content or Android resource image references from the Watch Next publisher. When **Settings → Online artwork** is enabled (off by default for new installs), it may fetch validated, provider-published HTTPS poster/thumbnail URLs. Network traffic goes to the image host and may expose ordinary connection metadata (for example, IP address and timing) and the requested image URL to that host. Lumen does not send title searches to a lookup API. Requests have time and size bounds and do not follow redirects. Disabling Online artwork prevents subsequent HTTPS artwork loads; local references remain available. Providers control what data and artwork they make accessible.
+
+## Local data
+
+Favorites, pinned/hidden apps, wallpaper selection, wallpaper rotation and the artwork preference are persisted using Android DataStore. Android application backup is disabled for this release. Wallpapers are read from Lumen's app-specific external files directory. Listings and application information are consumed on the device, and artwork loading uses bounded in-memory caches. The optional host scripts save device identity and system recovery state locally; never commit or share that file.
+
+## Home redirect
+
+This is optional, only for a known Google TV Home component, and is unnecessary for normal app launch. The accessibility configuration subscribes to window-state changes from Google's launcher package, with window content retrieval disabled. A package/class allowlist and debounce restrict when it launches Lumen. It does not read arbitrary screen content, capture remote/key events, retain event contents or collect activity from other apps. The underlying Android accessibility framework provides the event delivery, so only enable this service on a trusted build after understanding its scope.

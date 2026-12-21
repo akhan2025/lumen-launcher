@@ -1,0 +1,506 @@
+package app.lumen.tv.ui
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import app.lumen.tv.HomeActions
+import app.lumen.tv.HomeEvent
+import app.lumen.tv.domain.*
+import kotlinx.coroutines.flow.emptyFlow
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalTestApi::class)
+class HomeScreenTest {
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    private val alpha = AppTile("a", "Alpha", "a/.Main")
+    private val beta = AppTile("b", "Beta", "b/.Main")
+    private val item = WatchNextItem(9, "a", "The Voyage", "S1 · E2", null, 600000, 120000, "x", 1)
+    private val input = HdmiInput("hdmi-1", "Game console")
+    private val state = mutableStateOf(HomeUiState(listOf(alpha, beta), listOf(item), listOf(input), loaded = true))
+    private val reset = mutableIntStateOf(0)
+    private val calls = mutableListOf<String>()
+    private val actions = object : HomeActions {
+        override val events = emptyFlow<HomeEvent>()
+        override fun launchApp(tile: AppTile) { calls += tile.id }
+        override fun launchProgram(item: WatchNextItem) { calls += item.title }
+        override fun launchHdmi(input: HdmiInput) { calls += input.id }
+        override fun pin(id: String) { calls += "pin" }
+        override fun unpin(id: String) { calls += "unpin" }
+        override fun hide(id: String) {
+            val old = state.value
+            state.value = old.copy(apps = old.apps.filterNot { it.id == id }, hiddenApps = listOf(alpha))
+        }
+        override fun unhide(id: String) { calls += "unhide:" + id }
+        override fun resetPins() { calls += "reset-pins" }
+        override fun setFavorite(id: String, favorite: Boolean) {
+            calls += "favorite:$id:$favorite"
+            val old = state.value
+            val chosen = favoriteApps(old).map { it.id }
+            val next = if (favorite) (chosen + id).distinct() else chosen.filterNot { it == id }
+            state.value = old.copy(prefs = old.prefs.copy(favorites = next))
+        }
+        override fun resetFavorites() {
+            calls += "reset-favorites"
+            state.value = state.value.copy(prefs = state.value.prefs.copy(favorites = null))
+        }
+        override fun setWallpaper(choice: WallpaperChoice) {
+            calls += "wallpaper:" + choice.id
+            val prefs = state.value.prefs
+            state.value = state.value.copy(prefs = prefs.copy(
+                wallpaper = choice,
+                wallpaperSelectionRevision = prefs.wallpaperSelectionRevision + 1L,
+                wallpaperRotation = if (choice == WallpaperChoice.Gradient) WallpaperRotation.Off else prefs.wallpaperRotation,
+            ))
+        }
+        override fun setWallpaperRotation(rotation: WallpaperRotation) {
+            calls += "wallpaper-rotation:" + rotation.id
+            state.value = state.value.copy(prefs = state.value.prefs.copy(wallpaperRotation = rotation))
+        }
+        override fun setOnlineArtwork(enabled: Boolean) {
+            calls += "online-artwork:$enabled"
+            state.value = state.value.copy(prefs = state.value.prefs.copy(onlineArtwork = enabled))
+        }
+        override fun refresh() = Unit
+        override suspend fun appArtwork(tile: AppTile) = null
+        override suspend fun programArtwork(item: WatchNextItem, allowOnline: Boolean) = null
+    }
+    private fun start() = ui.setContent { LumenTheme { HomeScreen(state.value, actions, reset.intValue) } }
+    private fun key(key: Key) = ui.onRoot().performKeyInput { pressKey(key) }
+    private fun back() = ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+    private fun tile(label: String) = ui.onNodeWithContentDescription(label)
+    @Test fun remoteTraversesAppsAndProgramsAndHomeReturnsToFirstApp() {
+        start()
+        tile("Alpha").assertIsFocused()
+        key(Key.DirectionRight)
+        tile("Beta").assertIsFocused()
+        key(Key.DirectionCenter)
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("The Voyage").assertIsFocused()
+        ui.onNodeWithTag("shelf-title").assertTextEquals("The Voyage")
+        key(Key.DirectionCenter)
+        ui.runOnIdle { reset.intValue++ }
+        tile("Alpha").assertIsFocused()
+        back()
+        tile("Alpha").assertIsFocused()
+        assertEquals(listOf("b", "The Voyage"), calls)
+    }
+    @Test fun favoritesAppearFirstBelowTheHeaderAndBeforeTheFeature() {
+        start()
+        val appBounds = tile("Alpha").assertIsFocused().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val header = tile("Settings").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val hero = tile("Resume featured").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(header.bottom <= appBounds.top)
+        org.junit.Assert.assertTrue(appBounds.bottom <= hero.top)
+        key(Key.DirectionUp)
+        tile("Settings").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Alpha").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("The Voyage").assertIsFocused()
+    }
+
+    @Test fun repeatedFocusChangesKeepTheLatestTileAndShelfInSync() {
+        start()
+        repeat(5) {
+            key(Key.DirectionRight)
+            key(Key.DirectionLeft)
+        }
+        key(Key.DirectionRight)
+        tile("Beta").assertIsFocused()
+        ui.onNodeWithTag("shelf-title").assertTextEquals("The Voyage")
+        key(Key.DirectionLeft)
+        tile("Alpha").assertIsFocused()
+        ui.onNodeWithTag("shelf-title").assertTextEquals("The Voyage")
+    }
+
+    @Test fun homeResetWaitsForWindowFocusThenLetsRemoteNavigate() {
+        val redirectedWindowFocused = mutableStateOf(true)
+        ui.setContent {
+            LumenTheme {
+                val real = LocalWindowInfo.current
+                val simulated = remember(real) {
+                    object : WindowInfo by real {
+                        override val isWindowFocused get() = redirectedWindowFocused.value
+                    }
+                }
+                CompositionLocalProvider(LocalWindowInfo provides simulated) {
+                    HomeScreen(state.value, actions, reset.intValue)
+                }
+            }
+        }
+        tile("Alpha").assertIsFocused()
+        key(Key.DirectionRight)
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("The Voyage").assertIsFocused()
+        ui.runOnIdle {
+            redirectedWindowFocused.value = false
+            reset.intValue++
+        }
+        tile("The Voyage").assertIsFocused()
+        ui.runOnIdle { redirectedWindowFocused.value = true }
+        tile("Alpha").assertIsFocused()
+        key(Key.DirectionRight)
+        tile("Beta").assertIsFocused()
+    }
+
+    @Test fun homeTracksLateUsageOrderUntilTheUserNavigates() {
+        val gamma = AppTile("c", "Gamma", "c/.Main")
+        state.value = state.value.copy(apps = listOf(alpha, beta, gamma))
+        start()
+        tile("Alpha").assertIsFocused()
+        ui.runOnIdle { state.value = state.value.copy(apps = listOf(beta, alpha, gamma)) }
+        tile("Beta").assertIsFocused()
+
+        key(Key.DirectionRight)
+        tile("Alpha").assertIsFocused()
+        ui.runOnIdle { state.value = state.value.copy(apps = listOf(gamma, beta, alpha)) }
+        tile("Alpha").assertIsFocused()
+
+        ui.runOnIdle { reset.intValue++ }
+        tile("Gamma").assertIsFocused()
+        ui.runOnIdle { state.value = state.value.copy(apps = listOf(beta, gamma, alpha)) }
+        tile("Beta").assertIsFocused()
+    }
+
+    @Test fun hideRecoversFocusAndSettingsRestoresAnApp() {
+        state.value = state.value.copy(apps = listOf(alpha), programs = emptyList())
+        start()
+        tile("Resume featured").assertDoesNotExist()
+        key(Key.DirectionDown)
+        tile("Game console").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Alpha").assertIsFocused()
+        tile("Alpha").performSemanticsAction(SemanticsActions.OnLongClick)
+        ui.onNodeWithText("Hide").performClick()
+        tile("All apps").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Settings").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.onNodeWithText("Hidden apps (1)").performClick()
+        ui.onNodeWithText("Alpha").performClick()
+        ui.onNodeWithText("Reset favorites").performClick()
+        back()
+        tile("Settings").assertIsFocused()
+        assertEquals(listOf("unhide:a", "reset-favorites"), calls)
+    }
+
+    @Test fun wallpaperSettingsCanBeNavigatedAndSelectionRestoresHomeFocus() {
+        // Provide tiny, test-only JPEG fixtures on a clean emulator; do not
+        // alter or remove real wallpapers if a device has an installed pack.
+        val root = requireNotNull(ui.activity.getExternalFilesDir(null))
+        val created = mutableListOf<File>()
+        try {
+            listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast).forEach { choice ->
+                val file = File(root, requireNotNull(choice.filePath))
+                if (!file.exists()) {
+                    requireNotNull(file.parentFile).mkdirs()
+                    val bitmap = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
+                    try {
+                        file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it)) }
+                    } finally {
+                        bitmap.recycle()
+                    }
+                    created += file
+                }
+            }
+            state.value = state.value.copy(prefs = state.value.prefs.copy(wallpaper = WallpaperChoice.Alpine))
+            start()
+            key(Key.DirectionUp)
+            tile("Settings").assertIsFocused()
+            key(Key.DirectionCenter)
+            ui.onNodeWithText("Wallpaper").performClick()
+            ui.waitUntil(timeoutMillis = 5_000) {
+                ui.onAllNodes(hasContentDescription("Matterhorn at twilight") and isFocused())
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            tile("Matterhorn at twilight").performKeyInput { pressKey(Key.Back) }
+            ui.onNodeWithText("Reset favorites").assertExists()
+            ui.onNodeWithText("Wallpaper").performClick()
+            ui.waitUntil(timeoutMillis = 5_000) {
+                ui.onAllNodes(hasContentDescription("Matterhorn at twilight") and isFocused())
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            tile("Cape Blanco").performClick()
+            tile("Settings").assertIsFocused()
+            ui.runOnIdle {
+                assertEquals(WallpaperChoice.Coast, state.value.prefs.wallpaper)
+                assertEquals(listOf("wallpaper:coast"), calls)
+            }
+        } finally {
+            created.forEach { it.delete() }
+        }
+    }
+    @Test fun onlineArtworkCanBeEnabledFromSettings() {
+        start()
+        key(Key.DirectionUp)
+        tile("Settings").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.onNodeWithText("Online artwork: Off").performClick()
+        tile("Settings").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.onNodeWithText("Online artwork: On").assertExists()
+        back()
+        ui.runOnIdle {
+            assertEquals(true, state.value.prefs.onlineArtwork)
+            assertEquals(listOf("online-artwork:true"), calls)
+        }
+    }
+    @Test fun upAndDownPreserveTheAppAtTheScrolledEndOfTheRail() {
+        val apps = (1..16).map { AppTile("p$it", "App $it", "p$it/.Main") }
+        state.value = state.value.copy(apps = apps, prefs = state.value.prefs.copy(favorites = apps.map { it.id }))
+        start()
+        repeat(15) { key(Key.DirectionRight) }
+        tile("App 16").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Settings").assertIsFocused()
+        key(Key.DirectionLeft)
+        tile("HDMI").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("App 16").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("App 16").assertIsFocused()
+    }
+
+    @Test fun cancelReturnsToOriginAndInputSelectionDispatchesOnce() {
+        start()
+        key(Key.DirectionRight)
+        tile("Beta").performSemanticsAction(SemanticsActions.OnLongClick)
+        back()
+        tile("Beta").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Settings").assertIsFocused()
+        key(Key.DirectionLeft)
+        tile("HDMI").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.onNode(hasText("Game console") and hasAnyAncestor(isDialog())).performClick()
+        tile("HDMI").assertIsFocused()
+        assertEquals(listOf("hdmi-1"), calls)
+    }
+    @Test fun featuredResumeUsesPublishedProgramAndReturnsToFavorite() {
+        start()
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionCenter)
+        key(Key.DirectionUp)
+        tile("Alpha").assertIsFocused()
+        assertEquals(listOf("The Voyage"), calls)
+    }
+
+    @Test fun allAppsContainsNonFavoritesAndCanAddThenRemoveWithRemote() {
+        val gamma = AppTile("c", "Gamma", "c/.Main")
+        state.value = state.value.copy(apps = listOf(alpha, beta, gamma),
+            prefs = state.value.prefs.copy(favorites = listOf(alpha.id)))
+        start()
+        key(Key.DirectionRight)
+        tile("All apps").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.onNode(hasContentDescription("Gamma") and hasAnyAncestor(isDialog()))
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        ui.onNodeWithText("Add to Favorites").performClick()
+        val focusedGamma = ui.onNode(hasContentDescription("Gamma") and isFocused())
+        focusedGamma.assertExists()
+        focusedGamma.performKeyInput { pressKey(Key.Back) }
+        tile("All apps").assertIsFocused()
+        key(Key.DirectionLeft)
+        tile("Gamma").assertIsFocused()
+        tile("Gamma").performSemanticsAction(SemanticsActions.OnLongClick)
+        ui.onNodeWithText("Remove from Favorites").performClick()
+        tile("Alpha").assertIsFocused()
+        assertEquals(listOf("favorite:c:true", "favorite:c:false"), calls)
+    }
+
+    @Test fun lostChildFocusRecoversAndRemoteCanStillMoveBetweenTiles() {
+        lateinit var focusManager: FocusManager
+        ui.setContent {
+            LumenTheme {
+                focusManager = LocalFocusManager.current
+                HomeScreen(state.value, actions, reset.intValue)
+            }
+        }
+        tile("Alpha").assertIsFocused()
+        key(Key.DirectionRight)
+        tile("Beta").assertIsFocused()
+        // Simulate the focus tree losing its focused child at a window handoff.
+        ui.runOnIdle { focusManager.clearFocus(force = true) }
+        tile("Beta").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("The Voyage").assertIsFocused()
+        ui.runOnIdle { focusManager.clearFocus(force = true) }
+        tile("The Voyage").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Beta").assertIsFocused()
+        key(Key.DirectionLeft)
+        tile("Alpha").assertIsFocused()
+    }
+
+    @Test fun bothRailsCanScrollAfterMovingBetweenRows() {
+        val apps = (1..12).map { AppTile("p$it", "App $it", "p$it/.Main") }
+        val programs = (1L..12L).map { item.copy(id = it, title = "Program $it") }
+        state.value = state.value.copy(apps = apps, programs = programs,
+            prefs = state.value.prefs.copy(favorites = apps.map { it.id }))
+        start()
+        repeat(10) { key(Key.DirectionRight) }
+        tile("App 11").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Program 1").assertIsFocused()
+        repeat(10) { key(Key.DirectionRight) }
+        tile("Program 11").assertIsFocused().assertIsDisplayed()
+        key(Key.DirectionUp)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("App 11").assertIsFocused().assertIsDisplayed()
+        key(Key.DirectionRight)
+        tile("App 12").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Program 11").assertIsFocused()
+        key(Key.DirectionRight)
+        tile("Program 12").assertIsFocused().assertIsDisplayed()
+        key(Key.DirectionLeft)
+        tile("Program 11").assertIsFocused()
+        ui.runOnIdle { reset.intValue++ }
+        tile("App 1").assertIsFocused().assertIsDisplayed()
+    }
+
+    @Test fun rapidRowCrossingAndHorizontalKeysAdvanceThePendingTarget() {
+        val programs = (1L..12L).map { item.copy(id = it, title = "Program $it") }
+        state.value = state.value.copy(programs = programs)
+        start()
+        // No idle waits between crossing the vertical viewport and scrolling
+        // on the new rail: even if its target has not attached, subsequent
+        // events must use its pending logical position.
+        ui.onRoot().performKeyInput {
+            pressKey(Key.DirectionRight)
+            pressKey(Key.DirectionDown)
+            pressKey(Key.DirectionDown)
+            repeat(9) { pressKey(Key.DirectionRight) }
+        }
+        tile("Program 10").assertIsFocused().assertIsDisplayed()
+        ui.onRoot().performKeyInput {
+            pressKey(Key.DirectionUp)
+            pressKey(Key.DirectionUp)
+            pressKey(Key.DirectionLeft)
+        }
+        tile("Alpha").assertIsFocused().assertIsDisplayed()
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Program 10").assertIsFocused().assertIsDisplayed()
+    }
+
+    @Test fun headerShortcutsStayVisibleAndPinnedWhenScrollingThePage() {
+        start()
+        val hdmi = tile("HDMI").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val settings = tile("Settings").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("The Voyage").assertIsFocused().assertIsDisplayed()
+        key(Key.DirectionDown)
+        tile("Game console").assertIsFocused().assertIsDisplayed()
+        assertEquals(hdmi, tile("HDMI").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        assertEquals(settings, tile("Settings").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        key(Key.DirectionUp)
+        tile("The Voyage").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Alpha").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Settings").assertIsFocused().assertIsDisplayed()
+        assertEquals(settings, tile("Settings").fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test fun horizontalNavigationDoesNotMoveThePageOrSwapTheHero() {
+        val recent = item.copy(id = 100, title = "Most recent", lastEngagementMs = 100L)
+        val older = item.copy(id = 101, title = "Another episode", lastEngagementMs = 50L)
+        state.value = state.value.copy(programs = listOf(recent, older))
+        start()
+        val appBounds = tile("Beta").fetchSemanticsNode().boundsInRoot
+        val initialHero = ui.onNodeWithTag("shelf-title").fetchSemanticsNode().boundsInRoot
+        key(Key.DirectionRight)
+        tile("Beta").assertIsFocused()
+        assertEquals(appBounds, tile("Beta").fetchSemanticsNode().boundsInRoot)
+        assertEquals(initialHero, ui.onNodeWithTag("shelf-title").fetchSemanticsNode().boundsInRoot)
+        ui.onNodeWithTag("shelf-title").assertTextEquals("Most recent")
+
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Most recent").assertIsFocused()
+        val nextTop = tile("Another episode").fetchSemanticsNode().boundsInRoot.top
+        val hdmiBounds = tile("HDMI").fetchSemanticsNode().boundsInRoot
+        key(Key.DirectionRight)
+        tile("Another episode").assertIsFocused().assertIsDisplayed()
+        assertEquals(nextTop, tile("Another episode").fetchSemanticsNode().boundsInRoot.top, .01f)
+        assertEquals(hdmiBounds, tile("HDMI").fetchSemanticsNode().boundsInRoot)
+        key(Key.DirectionUp)
+        tile("Resume featured").assertIsFocused()
+        ui.onNodeWithTag("shelf-title").assertTextEquals("Most recent")
+        key(Key.DirectionUp)
+        tile("Beta").assertIsFocused()
+    }
+
+    @Test fun newRailsRestoreTheirOwnFocusAcrossSeveralSectionTransitions() {
+        val gamma = AppTile("c", "Gamma", "c/.Main")
+        val delta = AppTile("d", "Delta", "d/.Main")
+        state.value = state.value.copy(apps = listOf(alpha, beta, gamma, delta),
+            prefs = state.value.prefs.copy(favorites = listOf(alpha.id, beta.id)))
+        start()
+        key(Key.DirectionRight)
+        key(Key.DirectionDown)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("The Voyage").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Gamma").assertIsFocused()
+        key(Key.DirectionRight)
+        tile("Delta").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Game console").assertIsFocused()
+        key(Key.DirectionRight)
+        tile("Wallpapers").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Delta").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Wallpapers").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Delta").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("The Voyage").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Resume featured").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Beta").assertIsFocused().assertIsDisplayed()
+    }
+
+}

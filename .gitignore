@@ -1,0 +1,32 @@
+.gradle/
+build/
+*/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+*.apk
+__pycache__/
+*.py[cod]
+
+# Owner-only curated photography and museum artwork; never committed or built into the APK.
+/local-wallpapers/
+
+# Signing material, local credentials, migration snapshots and device diagnostics.
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.idsig
+/signing/
+/state/
+/.lumen-tv/
+/lumen-ci/
+/lumen-perf/
+migration.json
+*.log

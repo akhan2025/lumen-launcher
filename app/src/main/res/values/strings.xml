@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Lumen</string>
+    <string name="smoke_ready">Launcher preview</string>
+    <string name="home_redirect_label">Lumen Home redirect</string>
+    <string name="home_redirect_description">Optional Home button workaround. When the Google TV Home window opens, Lumen opens instead. Does not read screen contents, key presses or other apps. Disable this service to return to Google TV Home.</string>
+    <string name="home_redirect_summary">Open Lumen when Google TV Home opens</string>
+</resources>

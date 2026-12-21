@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Lumen" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E1016</item>
+        <item name="android:windowSplashScreenBackground">#0E1016</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/lumen_icon</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">#DAE4FF</item>
+    </style>
+</resources>
