@@ -8,6 +8,7 @@ Run the migration tests without any real ADB connection:
 bash scripts/tests/test-launcher.sh
 python3 scripts/tests/verify_manifest.py --source-only app/src/main/AndroidManifest.xml
 python3 scripts/tests/verify_manifest_cases.py
+python3 -m unittest discover -s scripts/tests -p test_wallpaper_pack.py
 ```
 
 With the Android SDK configured:

@@ -69,7 +69,26 @@ needs a corresponding JPEG preview and may include the display-only
 record stays private and is not copied by the current TV importer. The
 current importer checks size, JPEG marker, preview presence and credit
 format; it is **not** full image-integrity or licensing validation.
-Offline validation and support for more flexible IDs are tracked by #30.
+The standalone offline inspector now checks the same recognized set, matching
+previews, bounded JPEG structure/dimensions, duplicate bytes, credit format
+and optional local provenance records. For a personal original photograph,
+set `"rights_basis": "own-photo"` and allow `source_page` and
+`license_url` to be null. Retain the rest of the record.
+
+Run locally without ADB, without a device enrollment and without a network:
+
+```sh
+python3 scripts/validate-wallpaper-pack.py
+python3 scripts/validate-wallpaper-pack.py --pack /path/to/local-wallpapers --require-provenance
+```
+
+The exit status is nonzero for structural errors. Missing provenance is a
+warning unless explicitly required; missing display credit is always optional.
+The JSON output contains counts, recognized IDs and generic diagnostics,
+not credit strings, source links or personal filenames. JPEG marker and
+dimension checks cannot fully decode pixels; completing a provenance record
+does not prove the claimed license. The TV importer still has its existing
+enrollment and validation guard. More flexible IDs are tracked by #30.
 
 ## Never publish the pack
 
