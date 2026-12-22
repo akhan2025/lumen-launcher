@@ -18,6 +18,20 @@ With the Android SDK configured:
 
 The included Compose instrumentation suite can be executed on a compatible Android TV emulator or owned, authorized TV targeting the debug test APK. Building an instrumentation APK does not execute its tests. Record the device and results separately if you run them.
 
+### Fast offline domain smoke test
+
+With JDK 17 and a verified Gradle distribution already unpacked, run:
+
+```sh
+scripts/tests/test-pure-kotlin.sh /path/to/gradle-8.9/lib
+```
+
+This uses the embedded Kotlin compiler and JUnit to discover domain tests and
+exercise selected pure app, preference, navigation, playback and layout rules.
+It does not start Gradle, install dependencies, use ADB or need an Android SDK.
+It deliberately excludes Android-dependent and coroutine/ViewModel tests;
+the real Gradle build, lint and isolated emulator suite remain authoritative.
+
 ## Multi-preset design checks
 
 The same logical D-pad graph defines visual row order and focus targets. Use
