@@ -61,7 +61,7 @@ These scripts require that you explicitly select your own authorized ADB device 
 
 ## Local wallpapers
 
-No personal photographs, paintings, third-party posters, or downloaded wallpaper pack are distributed in this repository or the APK. The app includes a gradient fallback and supports matching JPEG files you supply. See [Wallpaper packs](docs/wallpapers.md) for the available file IDs and safe import instructions.
+No personal photographs, paintings, third-party posters, or downloaded wallpaper pack are distributed in this repository or the APK. The app includes a gradient fallback and supports matching JPEG files you supply. See [Wallpaper packs](docs/wallpapers.md) for the available file IDs and safe import instructions. The [optional curated Ambient pack](docs/ambient-curation.md) provides a source-only starter collection of 49 real photographs and public-domain artworks, with an offline validator and expanded ambient-only catalog.
 
 ## Privacy and permissions
 

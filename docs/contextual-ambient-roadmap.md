@@ -71,7 +71,24 @@ Keep decode memory bounded and do not prefetch an entire pack.
 - Keep branches drafts until review and explicit merge; no physical-TV
   installation, ADB commands to its address, or firmware changes in this phase.
 
+## Exhibition design comparison (#29)
+
+The editorial salon is the selected direction: one featured collection, four
+smaller image-led category cards, and a separate, stable D-pad control strip.
+A single immersive hero that changed on every focus movement would offer a
+larger canvas but cause unnecessary decoding and visual instability. A plain
+settings-style list would be fast but would hide the collection's character.
+Use stable representative previews rather than an animated background.
+
+For the exhibit itself, default to original-aspect black matte and discreet,
+temporary title/attribution with a separate remote legend. Offer full-bleed
+crop and hidden captions as explicit preferences. Keep the original photo
+ungraded; do not stretch it, blur its background continuously, or allocate
+a second full-resolution image for framing changes. The smaller 720p viewport
+uses compact typography and margins. Native test evidence must be produced
+with synthetic artwork at 1080p and 720p, not the user's real collection.
+
 ## Real-image curation
 
-See [Photo pack provenance](photo-pack-provenance.md). Public repository source
+See [Photo pack provenance](photo-pack-provenance.md) and [Curated real-image pack](ambient-curation.md). Public repository source
 includes no downloaded photographs or privately obtained artwork.

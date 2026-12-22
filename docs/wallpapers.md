@@ -138,6 +138,8 @@ including its stable `id`, `sha256` of the final JPEG, `source_page`,
 source, and any modifications as appropriate. Ensure the license permits your
 use; metadata matching cannot establish legal permission.
 
+For an optional repeatable starter collection of real photographs and museum objects, see [Curated real-image pack](ambient-curation.md).
+
 Validate before transporting:
 
 ```sh
