@@ -6,14 +6,14 @@ import kotlin.random.Random
  * Shuffle retains the unvisited part of a cycle and at most two cycles of
  * browsing history; Previous revisits history instead of drawing at random. */
 internal data class AmbientGallerySession private constructor(
-    val photos: List<WallpaperChoice>,
-    val current: WallpaperChoice,
+    val photos: List<AmbientEntry>,
+    val current: AmbientEntry,
     val playing: Boolean = false,
     private val direction: Int = 1,
     val order: AmbientOrder = AmbientOrder.Ordered,
-    private val shuffleHistory: List<WallpaperChoice> = emptyList(),
+    private val shuffleHistory: List<AmbientEntry> = emptyList(),
     private val shuffleCursor: Int = 0,
-    private val shuffleBag: List<WallpaperChoice> = emptyList(),
+    private val shuffleBag: List<AmbientEntry> = emptyList(),
 ) {
     fun step(forward: Boolean, random: Random = Random.Default): AmbientGallerySession {
         if (photos.size <= 1) return this
@@ -33,7 +33,7 @@ internal data class AmbientGallerySession private constructor(
         return appendShuffled(bag)
     }
 
-    private fun appendShuffled(bag: List<WallpaperChoice>): AmbientGallerySession {
+    private fun appendShuffled(bag: List<AmbientEntry>): AmbientGallerySession {
         val next = bag.first()
         val history = (shuffleHistory + next).takeLast(photos.size * 2)
         return copy(current = next, direction = 1, shuffleHistory = history,
@@ -46,7 +46,7 @@ internal data class AmbientGallerySession private constructor(
     fun pause(): AmbientGallerySession = if (playing) copy(playing = false) else this
 
     /** Ignore delayed failures for obsolete requests; skip a bad photo once per session. */
-    fun unavailable(choice: WallpaperChoice, random: Random = Random.Default): AmbientGallerySession {
+    fun unavailable(choice: AmbientEntry, random: Random = Random.Default): AmbientGallerySession {
         if (choice != current || choice == WallpaperChoice.Gradient) return this
         val index = photos.indexOf(current)
         val remaining = photos.filterNot { it == choice }
@@ -83,13 +83,13 @@ internal data class AmbientGallerySession private constructor(
 
     companion object {
         fun create(
-            installed: List<WallpaperChoice>,
-            start: WallpaperChoice,
+            installed: List<AmbientEntry>,
+            start: AmbientEntry,
             order: AmbientOrder = AmbientOrder.Ordered,
             random: Random = Random.Default,
         ): AmbientGallerySession {
             val photos = ambientPhotos(installed, AmbientCategory.All)
-            val selected = start.takeIf { it in photos }
+            val selected = photos.firstOrNull { it.id == start.id }
             if (order == AmbientOrder.Ordered || photos.isEmpty()) {
                 return AmbientGallerySession(photos, selected ?: photos.firstOrNull() ?: WallpaperChoice.Gradient,
                     order = order)
@@ -104,10 +104,10 @@ internal data class AmbientGallerySession private constructor(
 
 /** A fresh cycle visits every remaining photo, avoiding an immediate boundary repeat. */
 private fun newShuffleCycle(
-    photos: List<WallpaperChoice>,
-    previous: WallpaperChoice?,
+    photos: List<AmbientEntry>,
+    previous: AmbientEntry?,
     random: Random,
-): List<WallpaperChoice> {
+): List<AmbientEntry> {
     val cycle = photos.shuffled(random).toMutableList()
     if (cycle.size > 1 && cycle.first() == previous) {
         val other = random.nextInt(1, cycle.size)

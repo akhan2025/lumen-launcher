@@ -73,9 +73,9 @@ class AmbientGalleryTest {
         val pack = listOf(Alpine, Coast, Forest, Paris)
         var gallery = AmbientGallerySession.create(pack, Coast, AmbientOrder.Shuffle, random)
         assertEquals(Coast, gallery.current)
-        var previous: WallpaperChoice? = null
+        var previous: AmbientEntry? = null
         repeat(4) {
-            val cycle = mutableListOf<WallpaperChoice>()
+            val cycle = mutableListOf<AmbientEntry>()
             repeat(pack.size) {
                 assertNotEquals(previous, gallery.current)
                 cycle += gallery.current
@@ -104,6 +104,46 @@ class AmbientGalleryTest {
         next = next.unavailable(next.current, random)
         assertEquals(Gradient, next.current)
         assertTrue(next.photos.isEmpty())
+    }
+
+    @Test fun expandedCatalogPreservesHomeIdsAndVisitsAllEntries() {
+        val entries = (1..48).map { index ->
+            requireNotNull(ambientCatalogEntry("work-$index", "Artwork $index", "Artist",
+                AmbientCategory.FineArt.id, "Public domain", 1234, "a".repeat(64), null, null))
+        }
+        val renamed = entries.first().copy(label = "Updated title")
+        val pack = listOf(Alpine, Gradient) + entries + renamed
+        assertEquals(49, ambientPhotos(pack, AmbientCategory.All).size)
+        assertEquals(entries, ambientPhotos(pack, AmbientCategory.FineArt))
+        assertEquals(Gradient, WallpaperChoice.fromId(entries.first().id))
+        val random = kotlin.random.Random(91)
+        var gallery = AmbientGallerySession.create(pack, renamed, AmbientOrder.Shuffle, random)
+        assertEquals(entries.first(), gallery.current)
+        val visited = mutableSetOf<String>()
+        repeat(49) {
+            assertTrue(visited.add(gallery.current.id))
+            gallery = gallery.step(true, random)
+        }
+        assertEquals(49, visited.size)
+    }
+
+    @Test fun catalogMetadataRejectsPathsUnknownCategoriesAndInvalidImageMetadata() {
+        fun entry(slug: String = "valid-id", title: String = "Title", category: String = "cities",
+                  bytes: Int = 1234, hash: String = "b".repeat(64), thumbBytes: Int? = null,
+                  thumbHash: String? = null) =
+            ambientCatalogEntry(slug, title, null, category, null, bytes, hash, thumbBytes, thumbHash)
+        assertEquals("local:valid-id", entry()?.id)
+        assertNull(entry(slug = "../escape"))
+        assertNull(entry(slug = "local:other"))
+        assertNull(entry(title = "Invalid‮ title"))
+        assertNull(entry(title = "a".repeat(121)))
+        assertNull(entry(category = "all"))
+        assertNull(entry(category = "unknown"))
+        assertNull(entry(bytes = AmbientJpegMaxBytes))
+        assertNull(entry(hash = "not a hash"))
+        assertNull(entry(thumbBytes = 1000))
+        assertNull(entry(thumbHash = "c".repeat(64)))
+        assertNotNull(entry(thumbBytes = 999, thumbHash = "c".repeat(64)))
     }
 
     @Test fun ambientPreferenceIdsDefaultAndEditsDoNotChangeHomeWallpaper() {

@@ -13,7 +13,8 @@ enum class AmbientCategory(val id: String, val label: String) {
     }
 }
 
-internal fun WallpaperChoice.ambientCategory(): AmbientCategory? = when (this) {
+internal fun AmbientEntry.ambientCategory(): AmbientCategory? = when (this) {
+    is AmbientCatalogEntry -> category
     WallpaperChoice.Alpine, WallpaperChoice.Coast, WallpaperChoice.Forest, WallpaperChoice.Aurora,
     WallpaperChoice.Desert, WallpaperChoice.Dolomites, WallpaperChoice.Waterfall, WallpaperChoice.Banff,
     WallpaperChoice.Napali -> AmbientCategory.Landscapes
@@ -25,11 +26,11 @@ internal fun WallpaperChoice.ambientCategory(): AmbientCategory? = when (this) {
     WallpaperChoice.Gradient -> null
 }
 
-internal fun ambientPhotos(installed: List<WallpaperChoice>, category: AmbientCategory): List<WallpaperChoice> =
+internal fun <T : AmbientEntry> ambientPhotos(installed: List<T>, category: AmbientCategory): List<T> =
     installed.filter {
         val actual = it.ambientCategory()
         actual != null && (category == AmbientCategory.All || actual == category)
-    }.distinct()
+    }.distinctBy { it.id }
 
 enum class AmbientOrder(val id: String, val label: String) {
     Ordered("ordered", "Ordered"),
