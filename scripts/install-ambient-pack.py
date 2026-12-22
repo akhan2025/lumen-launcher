@@ -8,7 +8,6 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 import uuid
@@ -32,7 +31,13 @@ def snapshot_pack(pack, snapshot):
     require(entries, "The ambient pack is empty; no changes made")
     (snapshot / "thumbs").mkdir()
     for relative in [*artwork_paths(entries), "catalog.json", "provenance.json"]:
-        shutil.copyfile(pack / relative, snapshot / relative)
+        limit = (1024 * 1024 if relative == "provenance.json" else
+                 256 * 1024 if relative == "catalog.json" or relative.startswith("thumbs/") else
+                 3 * 1024 * 1024)
+        with (pack / relative).open("rb") as stream:
+            content = stream.read(limit + 1)
+        require(0 < len(content) <= limit, "Source changed or exceeded its import bound")
+        (snapshot / relative).write_bytes(content)
     # Second validation binds the immutable transfer snapshot to the exact
     # manifest, size, digest and provenance, even if the original pack changes.
     return validate_pack(snapshot, require_provenance=True)
