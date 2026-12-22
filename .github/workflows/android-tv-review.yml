@@ -77,6 +77,9 @@ jobs:
           adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens || true
           grep -Eq '^OK \([0-9]+ tests?\)' native-review/review-tests.txt
           adb -s "$serial" shell am instrument -w -r app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee native-review/instrumentation.txt
+          # Additional feature tests can capture synthetic-fixture screenshots.
+          # Pull after the complete suite too, including if an assertion fails.
+          adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-after-suite || true
           grep -Eq '^OK \([0-9]+ tests?\)' native-review/instrumentation.txt
       - name: Upload native review evidence
         if: always()
