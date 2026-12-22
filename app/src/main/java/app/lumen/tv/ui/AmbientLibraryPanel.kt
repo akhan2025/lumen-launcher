@@ -144,16 +144,19 @@ internal fun AmbientLibraryPanel(
 
         BoxWithConstraints(Modifier.fillMaxSize().background(ExhibitionMatte).testTag("ambient-library")
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.key in listOf(
+                if (event.type == KeyEventType.KeyDown) {
+                    when (event.key) {
                         Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight,
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter)) {
-                    navigationEpoch++
-                    focusSettled = true
-                    observedKey?.let(::focused)
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                            navigationEpoch++
+                            focusSettled = true
+                            observedKey?.let(::focused)
+                        }
+                    }
                 }
                 false
             }) {
-            val compact = maxWidth < 800.dp || maxHeight < 460.dp
+            val compact = maxWidth < 880.dp || maxHeight < 500.dp
             val margin = if (compact) 20.dp else 40.dp
             val gap = if (compact) 8.dp else 14.dp
             Column(Modifier.fillMaxSize().padding(horizontal = margin, vertical = if (compact) 18.dp else 30.dp)) {

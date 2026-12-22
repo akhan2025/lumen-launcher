@@ -197,7 +197,7 @@ internal fun AmbientGalleryPanel(
                 }
             }
             if (chromeVisible && frame != null && !empty) {
-                val compact = maxWidth < 800.dp || maxHeight < 460.dp
+                val compact = maxWidth < 880.dp || maxHeight < 500.dp
                 val photoCount = session.photos.size
                 val frameIndex = session.photos.indexOf(frame.choice) + 1
                 AmbientExhibitChrome(
