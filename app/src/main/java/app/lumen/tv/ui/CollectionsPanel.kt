@@ -5,6 +5,7 @@ import app.lumen.tv.HomeActions
 import app.lumen.tv.domain.*
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.delay
 
 private sealed interface CollectionScreen {
     object Library : CollectionScreen
@@ -13,6 +14,7 @@ private sealed interface CollectionScreen {
     data class Members(val id: String) : CollectionScreen
     data class Member(val id: String, val appId: String) : CollectionScreen
     data class Name(val id: String? = null) : CollectionScreen
+    data class Creating(val id: String) : CollectionScreen
     data class Delete(val id: String) : CollectionScreen
     data class ClearUnavailable(val id: String) : CollectionScreen
     object Favorites : CollectionScreen
@@ -57,6 +59,7 @@ internal fun CollectionsPanel(
             }
             is CollectionScreen.Member -> view(current.id, current.appId)
             is CollectionScreen.Name -> current.id?.let(::manage) ?: library()
+            is CollectionScreen.Creating -> library()
             CollectionScreen.Favorites -> library()
             is CollectionScreen.Favorite -> screen = CollectionScreen.Favorites
         }
@@ -157,10 +160,28 @@ internal fun CollectionsPanel(
                             actions.editCollection(CollectionEdit.Rename(id, name))
                             manage(id)
                         } else {
-                            actions.editCollection(CollectionEdit.Create(UUID.randomUUID().toString(), name))
-                            library()
+                            val createdId = UUID.randomUUID().toString()
+                            // A preference write is asynchronous. Do not reopen the
+                            // library with stale contents and focus its old first item.
+                            screen = CollectionScreen.Creating(createdId)
+                            actions.editCollection(CollectionEdit.Create(createdId, name))
                         }
                     }, onClose = ::back)
+        }
+        is CollectionScreen.Creating -> {
+            val confirmed = find(current.id) != null
+            var waitingLong by remember(current.id) { mutableStateOf(false) }
+            LaunchedEffect(current.id, confirmed) {
+                if (confirmed) view(current.id, manage = true)
+                else {
+                    delay(5_000)
+                    waitingLong = true
+                }
+            }
+            ModalPanel("Creating collection",
+                if (waitingLong) "The save has not been confirmed. Back returns to Collections."
+                else "Saving to this TV. The collection will open when ready.",
+                listOf(backOption), ::back)
         }
         is CollectionScreen.Delete -> {
             val collection = find(current.id)

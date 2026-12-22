@@ -35,6 +35,8 @@ class HomeScreenTest {
     private val state = mutableStateOf(HomeUiState(listOf(alpha, beta), listOf(item), listOf(input), loaded = true))
     private val reset = mutableIntStateOf(0)
     private val calls = mutableListOf<String>()
+    private var deferCollectionCreate = false
+    private var pendingCollectionCreate: CollectionEdit.Create? = null
     private val actions = object : HomeActions {
         override val events = emptyFlow<HomeEvent>()
         override fun launchApp(tile: AppTile) { calls += tile.id }
@@ -61,6 +63,10 @@ class HomeScreenTest {
             state.value = old.copy(prefs = old.prefs.withMovedFavorite(id, direction, favoriteApps(old).map { it.id }))
         }
         override fun editCollection(change: CollectionEdit) {
+            if (deferCollectionCreate && change is CollectionEdit.Create) {
+                pendingCollectionCreate = change
+                return
+            }
             val old = state.value
             state.value = old.copy(prefs = old.prefs.withCollectionEdit(change, old.apps.mapTo(HashSet()) { it.id }))
         }
@@ -816,6 +822,9 @@ class HomeScreenTest {
     }
 
     @Test fun remoteCreatesCollectionAddsMembersReordersAndReturnsToInvokingTile() {
+        // Simulate DataStore taking longer than a dialog transition to publish
+        // the saved collection. Until confirmed, no stale grid may open.
+        deferCollectionCreate = true
         start()
         openCollectionsViaAllApps()
         awaitDialogFocus("New collection")
@@ -828,9 +837,20 @@ class HomeScreenTest {
         repeat(5) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT) }
         awaitDialogFocus("Save")
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitDialogFocus("A")
-        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Back")
+        ui.onNodeWithText("Creating collection").assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals(emptyList<AppCollection>(), state.value.prefs.collections)
+            val pending = requireNotNull(pendingCollectionCreate)
+            assertEquals("A", pending.name)
+            deferCollectionCreate = false
+            pendingCollectionCreate = null
+            actions.editCollection(pending)
+        }
+        // Confirmed creates open their empty grid with Manage focused, ready
+        // to choose apps, rather than forcing another visit to the library.
         awaitDialogFocus("Manage")
+        ui.onNode(hasText("A") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
         awaitDialogFocus("Choose apps")
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
