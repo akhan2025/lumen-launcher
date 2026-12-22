@@ -16,9 +16,16 @@ sealed class FocusTarget {
     data class ExploreApp(val id: String) : FocusTarget()
     data class Input(val id: String) : FocusTarget()
     object QuickWallpaper : FocusTarget()
+    object ScenePicker : FocusTarget()
+    data class Scene(val choice: WallpaperChoice) : FocusTarget()
     object Hdmi : FocusTarget()
     object Settings : FocusTarget()
     object Featured : FocusTarget()
+    object FeaturedDetails : FocusTarget()
+    object EssentialHome : FocusTarget()
+    object EssentialApps : FocusTarget()
+    object EssentialWatchNext : FocusTarget()
+    object EssentialPersonalize : FocusTarget()
     object AllApps : FocusTarget()
 }
 
@@ -36,7 +43,8 @@ fun ShelfContent.artworkKey(): Any = when (this) {
 }
 
 fun initialHomeFocus(state: HomeUiState): FocusTarget =
-    favoriteApps(state).firstOrNull()?.let { FocusTarget.App(it.id) } ?: FocusTarget.AllApps
+    if (state.prefs.homePreset == HomePreset.Cinema && featuredProgram(state) != null) FocusTarget.Featured
+    else favoriteApps(state).firstOrNull()?.let { FocusTarget.App(it.id) } ?: FocusTarget.AllApps
 
 private val featuredOrder = compareBy<WatchNextItem> { it.lastEngagementMs }.thenByDescending { it.id }
 

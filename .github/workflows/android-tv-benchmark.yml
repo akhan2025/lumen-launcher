@@ -1,0 +1,114 @@
+name: Android TV comparative benchmark
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/benchmark/**'
+      - '.github/workflows/android-tv-benchmark.yml'
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Compare against approved layouts or original legacy main
+        type: choice
+        options: [approved, legacy]
+        default: approved
+
+permissions:
+  contents: read
+
+jobs:
+  comparative:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      BASELINE_SHA: ${{ inputs.baseline == 'legacy' && 'cc6d1ca172a691d01293b1cb0f578c454d446b59' || '1dda2536cd16fcd4477514e07f95255b3a9421fd' }}
+      BASELINE_LAYOUTS: ${{ inputs.baseline != 'legacy' && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 12266719
+          packages: ''
+      - name: SDK and host-side tests
+        run: |
+          python3 -m unittest discover -s scripts/benchmark -p 'test_*.py'
+          sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'platform-tools' 'emulator' 'system-images;android-34;android-tv;x86'
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Build matching optimized benchmark APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/lumen-benchmark"
+          mkdir -p "$root/base" "$root/candidate"
+          git archive "$BASELINE_SHA" | tar -xf - -C "$root/base"
+          git archive HEAD | tar -xf - -C "$root/candidate"
+          baseline_args=()
+          if [[ "$BASELINE_LAYOUTS" == true ]]; then baseline_args+=(--candidate); fi
+          python3 scripts/benchmark/prepare.py "$root/base" "${baseline_args[@]}"
+          python3 scripts/benchmark/prepare.py "$root/candidate" --candidate
+          # Disposable key only. These APKs are never uploaded or distributed.
+          keytool -genkeypair -keystore "$root/benchmark.jks" -storepass benchmark-only -keypass benchmark-only -keyalg RSA -keysize 2048 -alias benchmark -dname CN=LumenBenchmark -validity 2 -noprompt
+          for version in base candidate; do
+            (
+              cd "$root/$version"
+              echo 'e996d452d2645e70c01c11143ca2d3742734a28da2bf61f25c82bdc288c9e637  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+              ./gradlew --no-daemon :app:assembleRelease
+              "$ANDROID_HOME/build-tools/34.0.0/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$root/$version-aligned.apk"
+              "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign --ks "$root/benchmark.jks" --ks-pass pass:benchmark-only --key-pass pass:benchmark-only --out "$root/$version.apk" "$root/$version-aligned.apk"
+              "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$root/$version.apk"
+            )
+          done
+      - name: Boot isolated emulator and benchmark
+        timeout-minutes: 40
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_USER_HOME="$RUNNER_TEMP/lumen-benchmark-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          adb keygen "$ANDROID_USER_HOME/adbkey"
+          export ADB_VENDOR_KEYS="$ANDROID_USER_HOME/adbkey"
+          adb kill-server || true
+          adb start-server
+          echo no | avdmanager create avd -n lumen-benchmark -k 'system-images;android-34;android-tv;x86' --device tv_1080p -p "$ANDROID_AVD_HOME/lumen-benchmark.avd"
+          test -f "$ANDROID_AVD_HOME/lumen-benchmark.ini"
+          "$ANDROID_HOME/emulator/emulator" -avd lumen-benchmark -port 5560 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 >"$RUNNER_TEMP/lumen-benchmark-emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..48}; do
+            if ! kill -0 "$pid" 2>/dev/null; then echo 'Emulator stopped unexpectedly'; exit 1; fi
+            if adb -s emulator-5560 get-state 2>/dev/null | grep -qx device; then break; fi
+            sleep 5
+          done
+          adb -s emulator-5560 get-state
+          timeout 300 bash -c 'until [[ $(adb -s emulator-5560 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 5; done'
+          adb -s emulator-5560 shell wm size 1920x1080
+          adb -s emulator-5560 shell wm density 320
+          adb -s emulator-5560 shell input keyevent KEYCODE_WAKEUP
+          benchmark_args=()
+          if [[ "$BASELINE_LAYOUTS" == true ]]; then benchmark_args+=(--baseline-layouts); fi
+          if grep -q LocalWallpaperDrawObserver app/src/main/java/app/lumen/tv/ui/WallpaperBackground.kt; then
+            benchmark_args+=(--candidate-wallpaper-observer)
+          fi
+          python3 scripts/benchmark/run.py "${benchmark_args[@]}" --serial emulator-5560 --avd lumen-benchmark \
+            --baseline "$RUNNER_TEMP/lumen-benchmark/base.apk" --candidate "$RUNNER_TEMP/lumen-benchmark/candidate.apk" \
+            --baseline-sha "$BASELINE_SHA" --candidate-sha "$(git rev-parse HEAD)" --output benchmark-results/results.json
+      - name: Upload aggregate benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lumen-benchmark-results
+          path: benchmark-results/results.json
+          if-no-files-found: warn
+          retention-days: 14

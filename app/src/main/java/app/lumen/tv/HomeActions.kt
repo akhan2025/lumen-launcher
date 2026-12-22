@@ -3,6 +3,7 @@ package app.lumen.tv
 import app.lumen.tv.data.Artwork
 import app.lumen.tv.domain.AppTile
 import app.lumen.tv.domain.HdmiInput
+import app.lumen.tv.domain.HomePreset
 import app.lumen.tv.domain.ShelfArtwork
 import app.lumen.tv.domain.ShelfContent
 import app.lumen.tv.domain.WatchNextItem
@@ -34,6 +35,7 @@ interface HomeActions {
     fun setWallpaper(choice: WallpaperChoice)
     fun setWallpaperRotation(rotation: WallpaperRotation)
     fun setOnlineArtwork(enabled: Boolean)
+    fun setHomePreset(preset: HomePreset)
     fun refresh()
 
     suspend fun appArtwork(tile: AppTile): Artwork?

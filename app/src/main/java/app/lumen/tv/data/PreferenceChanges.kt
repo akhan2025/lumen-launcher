@@ -1,5 +1,6 @@
 package app.lumen.tv.data
 
+import app.lumen.tv.domain.HomePreset
 import app.lumen.tv.domain.LaunchPreferences
 import app.lumen.tv.domain.WallpaperChoice
 import app.lumen.tv.domain.WallpaperRotation
@@ -62,3 +63,7 @@ internal fun LaunchPreferences.withWallpaper(choice: WallpaperChoice): LaunchPre
 
 internal fun LaunchPreferences.withWallpaperRotation(rotation: WallpaperRotation): LaunchPreferences =
     copy(wallpaperRotation = rotation)
+
+/** Presets change presentation only, not the user's saved content or artwork choices. */
+internal fun LaunchPreferences.withHomePreset(preset: HomePreset): LaunchPreferences =
+    copy(homePreset = preset)

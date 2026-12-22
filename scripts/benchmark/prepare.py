@@ -1,0 +1,43 @@
+"""Add an exported synthetic fixture to a disposable build directory only."""
+import argparse
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("scratch", type=Path)
+parser.add_argument("--candidate", action="store_true")
+args = parser.parse_args()
+root = args.scratch.resolve()
+# CI uses git archive into a fresh directory, never a working checkout.
+if (root / ".git").exists() or not (root / "app/src/main/AndroidManifest.xml").is_file():
+    raise SystemExit("Expected an archived source tree, not a Git working checkout")
+source = Path(__file__).with_name("BenchmarkActivity.kt.template").read_text()
+source = source.replace("// PRESET_ACTION",
+    "override fun setHomePreset(preset: HomePreset) { state.value = state.value.let { it.copy(prefs = it.prefs.copy(homePreset = preset)) } }" if args.candidate else "")
+source = source.replace("// PRESET_ARG",
+    'homePreset = HomePreset.fromId(intent.getStringExtra("preset")),' if args.candidate else "")
+# The first-draw hook belongs only to revisions which actually expose it.
+# Keep the fixture compatible with the original legacy and approved baseline.
+wallpaper = root / "app/src/main/java/app/lumen/tv/ui/WallpaperBackground.kt"
+timing = wallpaper.is_file() and "LocalWallpaperDrawObserver" in wallpaper.read_text()
+source = source.replace("// TIMING_IMPORTS",
+    "import android.os.SystemClock\nimport android.util.Log\nimport androidx.compose.runtime.CompositionLocalProvider\nimport app.lumen.tv.ui.LocalWallpaperDrawObserver" if timing else "")
+source = source.replace("// TIMING_FIELDS", """private data class PendingWallpaper(val choice: WallpaperChoice, val revision: Long, val requestedNs: Long)
+    private var pendingWallpaper: PendingWallpaper? = null
+    private val wallpaperObserver: (WallpaperChoice, Long) -> Unit = { choice, revision ->
+        val request = pendingWallpaper
+        if (request != null && request.choice == choice && request.revision == revision) {
+            pendingWallpaper = null
+            val elapsed = SystemClock.elapsedRealtimeNanos() - request.requestedNs
+            Log.i("LumenBenchmark", "wallpaper choice=${choice.id} revision=$revision request_to_draw_ns=$elapsed")
+        }
+    }""" if timing else "")
+source = source.replace("// TIMING_REQUEST",
+    "pendingWallpaper = PendingWallpaper(choice, state.value.prefs.wallpaperSelectionRevision + 1L, SystemClock.elapsedRealtimeNanos())" if timing else "")
+source = source.replace("/* TIMING_CONTENT */",
+    "CompositionLocalProvider(LocalWallpaperDrawObserver provides wallpaperObserver) {" if timing else "")
+source = source.replace("/* TIMING_END */", "}" if timing else "")
+(root / "app/src/main/java/app/lumen/tv/BenchmarkActivity.kt").write_text(source)
+manifest = root / "app/src/main/AndroidManifest.xml"
+original = manifest.read_text()
+assert original.count("</application>") == 1 and ".BenchmarkActivity" not in original
+manifest.write_text(original.replace("</application>", '<activity android:name=".BenchmarkActivity" android:exported="true" android:launchMode="singleTop" />\n    </application>'))

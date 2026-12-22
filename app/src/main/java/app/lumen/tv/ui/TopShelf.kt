@@ -29,19 +29,30 @@ import app.lumen.tv.HomeActions
 import app.lumen.tv.data.Artwork
 import app.lumen.tv.domain.*
 import java.util.Date
+import java.text.SimpleDateFormat
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 @Composable
 internal fun Clock() {
     val context = LocalContext.current
-    var time by remember { mutableStateOf(DateFormat.getTimeFormat(context).format(Date())) }
+    var now by remember { mutableStateOf(Date()) }
+    val timeFormat = remember(context) { DateFormat.getTimeFormat(context) }
+    val dateFormat = remember {
+        SimpleDateFormat(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEMMMd"), Locale.getDefault())
+    }
     LaunchedEffect(context) {
         while (true) {
-            time = DateFormat.getTimeFormat(context).format(Date())
+            now = Date()
             delay(60_000L - System.currentTimeMillis() % 60_000L)
         }
     }
-    Text(time, color = Color.White, style = MaterialTheme.typography.titleMedium, fontSize = 18.sp)
+    Column(Modifier.width(86.dp).testTag("home-clock"), horizontalAlignment = Alignment.End) {
+        Text(timeFormat.format(now), color = Color.White, style = MaterialTheme.typography.titleMedium,
+            fontSize = 20.sp, lineHeight = 24.sp, maxLines = 1)
+        Text(dateFormat.format(now), color = Color.White.copy(alpha = .70f), fontSize = 10.sp,
+            lineHeight = 13.sp, maxLines = 1)
+    }
 }
 
 /**

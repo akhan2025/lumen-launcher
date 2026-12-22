@@ -97,7 +97,7 @@ internal fun FocusTile(
                                 style = activeUnderlay)
                             drawRoundRect(highlight, activeOrigin, activeBounds, activeCorners,
                                 style = activeBorder)
-                        } else {
+                        } else if (idleBorderAlpha > 0f) {
                             drawRoundRect(idleColor, idleOrigin, idleBounds, idleCorners,
                                 style = idleBorder)
                         }

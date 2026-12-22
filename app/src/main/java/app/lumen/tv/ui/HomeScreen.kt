@@ -9,6 +9,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animate
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -36,6 +37,9 @@ import app.lumen.tv.BuildConfig
 import app.lumen.tv.HomeActions
 import app.lumen.tv.HomeEvent
 import app.lumen.tv.domain.*
+import app.lumen.tv.data.WallpaperFiles
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
@@ -43,6 +47,9 @@ import kotlin.math.roundToInt
 private sealed class Panel {
     data class App(val tile: AppTile, val fromGrid: Boolean = false) : Panel()
     data class AllApps(val initialAppId: String? = null) : Panel()
+    data class ProgramDetails(val id: Long) : Panel()
+    object Preset : Panel()
+    object EmptyWatchNext : Panel()
     object Settings : Panel()
     object Wallpaper : Panel()
     object Rotation : Panel()
@@ -85,8 +92,17 @@ private fun railRevealDistance(state: LazyListState, index: Int): Float? {
 
 @Composable
 fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
-    val focusedState = remember { mutableStateOf<FocusTarget>(initialHomeFocus(state)) }
-    var focused by focusedState
+    // The selected preset owns a coherent layout/focus lifetime. A switch
+    // rebuilds only this Home surface, not its ViewModel or other preferences.
+    key(state.prefs.homePreset) {
+        PresetHomeScreen(state, actions, homeResetToken)
+    }
+}
+
+@Composable
+private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
+    val preset = state.prefs.homePreset
+    var focused by remember { mutableStateOf<FocusTarget>(initialHomeFocus(state)) }
     var actualFocus by remember { mutableStateOf<FocusTarget?>(null) }
     var navigationEpoch by remember { mutableIntStateOf(0) }
     var followFirstApp by remember(homeResetToken) { mutableStateOf(true) }
@@ -102,6 +118,7 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
     var pageOffset by remember { mutableIntStateOf(0) }
     var pageMaxOffset by remember { mutableIntStateOf(-1) }
     val programList = rememberLazyListState()
+    val sceneList = rememberLazyListState()
     val exploreList = rememberLazyListState()
     val quickList = rememberLazyListState()
     var bodyHeight by remember { mutableIntStateOf(0) }
@@ -109,24 +126,28 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
     val favorites = remember(state.apps, state.prefs) { favoriteApps(state) }
     val favoriteIds = remember(favorites) { favorites.mapTo(mutableSetOf()) { it.id } }
     val moreApps = remember(state.apps, favoriteIds) { state.apps.filterNot { it.id in favoriteIds } }
-    val hasFeatured = featuredProgram(state) != null
-    val rows = remember(favorites, state.programs, moreApps, state.inputs, hasFeatured) {
-        buildList {
-            add(HomeNavRow(HomeSection.Header, listOf(FocusTarget.Hdmi, FocusTarget.Settings)))
-            add(HomeNavRow(HomeSection.Favorites, favorites.map { FocusTarget.App(it.id) } + FocusTarget.AllApps))
-            add(HomeNavRow(HomeSection.Featured, if (hasFeatured) listOf(FocusTarget.Featured) else emptyList()))
-            if (state.programs.isNotEmpty()) add(HomeNavRow(HomeSection.Programs, state.programs.map { FocusTarget.Program(it.id) }))
-            if (moreApps.isNotEmpty()) add(HomeNavRow(HomeSection.Explore, moreApps.map { FocusTarget.ExploreApp(it.id) }))
-            add(HomeNavRow(HomeSection.Quick, state.inputs.map { FocusTarget.Input(it.id) } + FocusTarget.QuickWallpaper))
+    val galleryContext = LocalContext.current.applicationContext
+    var scenes by remember(galleryContext) { mutableStateOf<List<WallpaperChoice>>(emptyList()) }
+    // The user may seed an optional photo pack while Home is off-screen.
+    // Refresh on the next Home entry, never on a directional key or focus change.
+    LaunchedEffect(galleryContext, state.loaded, homeResetToken) {
+        if (state.loaded) scenes = withContext(Dispatchers.IO) {
+            WallpaperFiles.available(galleryContext).filterNot { it == WallpaperChoice.Gradient }
         }
+    }
+    val featured = remember(state.programs) { featuredProgram(state) }
+    val rows = remember(preset, favorites, state.programs, scenes, moreApps, state.inputs) {
+        homeRows(preset, favorites, state.programs, scenes, moreApps, state.inputs)
     }
     val targetList = remember(rows) { rows.flatMap { it.targets } }
     val targetRequesters = targetList.map { key(it) { remember { FocusRequester() } } }
     val requesters = remember(targetList, targetRequesters) { targetList.zip(targetRequesters).toMap() }
-    fun rowFor(target: FocusTarget): HomeNavRow? = rows.firstOrNull { target in it.targets }
+    val rowsByTarget = remember(rows) { rows.flatMap { row -> row.targets.map { it to row } }.toMap() }
+    fun rowFor(target: FocusTarget): HomeNavRow? = rowsByTarget[target]
     fun listFor(section: HomeSection): LazyListState? = when (section) {
         HomeSection.Favorites -> appList
         HomeSection.Programs -> programList
+        HomeSection.Scenes -> sceneList
         HomeSection.Explore -> exploreList
         HomeSection.Quick -> quickList
         else -> null
@@ -137,7 +158,7 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
     fun sectionBounds(section: HomeSection): SectionBounds? {
         var offset = 0
         for (row in rows) {
-            if (row.section == HomeSection.Header) continue
+            if (row.section == HomeSection.Header || row.section == HomeSection.Sidebar) continue
             val height = sectionHeights[row.section]?.takeIf { it > 0 } ?: return null
             if (row.section == section) return SectionBounds(offset, offset + height)
             offset += height
@@ -146,22 +167,23 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
     }
     fun targetVerticalOffset(target: FocusTarget): Int? {
         val section = rowFor(target)?.section ?: return null
-        if (section == HomeSection.Header) return pageOffset
+        if (section == HomeSection.Header || section == HomeSection.Sidebar) return pageOffset
         val bounds = sectionBounds(section) ?: return null
         if (bodyHeight == 0 || pageMaxOffset < 0) return null
         return revealScrollOffset(pageOffset, bounds.start, bounds.end, bodyHeight, pageMaxOffset)
     }
     fun rowModifier(section: HomeSection): Modifier =
         Modifier.onSizeChanged { size -> sectionHeights[section] = size.height }
-    fun recordFocused(target: FocusTarget) {
-        // The focused child reports observation, not navigation intent.
-        // Platform restoration and temporarily detached lazy targets must
-        // not change the logical row/column chosen by the D-pad.
-        actualFocus = target
-        if (target == focused || target == restore) {
-            rowFor(target)?.let { rowHistory[it.section] = target }
+    val recordFocused: (FocusTarget) -> Unit = remember(rowsByTarget) {
+        { target ->
+            // The focused child reports observation, not navigation intent.
+            // Keep the callback stable across navigation state changes.
+            actualFocus = target
+            if (target == focused || target == restore) {
+                rowsByTarget[target]?.let { rowHistory[it.section] = target }
+            }
+            if (BuildConfig.DEBUG) Log.d("LumenNavigation", "focus=$target logical=$focused pending=$restore page=$pageOffset")
         }
-        if (BuildConfig.DEBUG) Log.d("LumenNavigation", "focus=$target logical=$focused pending=$restore page=$pageOffset")
     }
     val first = initialHomeFocus(state)
     val context = LocalContext.current
@@ -181,8 +203,8 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
     }
     fun closePanel() {
         when (val current = panel) {
-            Panel.Wallpaper -> if (focused == FocusTarget.QuickWallpaper) dismiss() else panel = Panel.Settings
-            Panel.HiddenApps, Panel.Rotation -> panel = Panel.Settings
+            Panel.Wallpaper -> if (focused == FocusTarget.QuickWallpaper || focused == FocusTarget.ScenePicker) dismiss() else panel = Panel.Settings
+            Panel.HiddenApps, Panel.Rotation, Panel.Preset -> panel = Panel.Settings
             is Panel.App -> if (current.fromGrid) panel = Panel.AllApps(current.tile.id) else dismiss()
             else -> dismiss()
         }
@@ -212,7 +234,7 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
         panel = null
         restore = null
         rowHistory.clear()
-        rowHistory[HomeSection.Favorites] = first
+        rowFor(first)?.let { rowHistory[it.section] = first }
         lastInteractionAtMillis.longValue = SystemClock.elapsedRealtime()
         suppressSelect = false
     }
@@ -263,11 +285,17 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
         if (list != null && index >= 0) {
             val distance = snapshotFlow { railRevealDistance(list, index) }.filterNotNull().first()
             if (!stillCurrent()) return@LaunchedEffect
-            if (initialHome) {
-                if (index == 0) list.scrollToItem(0)
-                else if (distance != 0f) list.scrollToItem(index)
-            } else if (kotlin.math.abs(distance) > 1f) {
-                list.animateScrollBy(distance, tween(150, easing = FastOutSlowInEasing))
+            // LazyListState scroll calls can synchronously remeasure Compose
+            // nodes. Confine that work to the UI thread even when a snapshot
+            // notification originated from an asynchronous artwork/scene load.
+            withContext(Dispatchers.Main.immediate) {
+                if (!stillCurrent()) return@withContext
+                if (initialHome) {
+                    if (index == 0) list.scrollToItem(0)
+                    else if (distance != 0f) list.scrollToItem(index)
+                } else if (kotlin.math.abs(distance) > 1f) {
+                    list.animateScrollBy(distance, tween(150, easing = FastOutSlowInEasing))
+                }
             }
         }
 
@@ -301,13 +329,22 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
         lastInteractionAtMillis,
         rotationPaused = panel != null,
         selectionRevision = state.prefs.wallpaperSelectionRevision,
+        dimForEssential = preset == HomePreset.Essential,
     )
     val wallpaper = wallpaperState.image
-    val anchor: (FocusTarget) -> Modifier = { target ->
-        Modifier.focusRequester(requesters.getValue(target)).onFocusChanged { focus ->
-            if (focus.isFocused) actualFocus = target
-            else if (actualFocus == target) actualFocus = null
+    // Keep the same modifier (including its focus callback) for each target
+    // until that target graph changes. Fixed rails need not receive newly
+    // allocated focus nodes when an unrelated row's logical focus changes.
+    val anchors = remember(requesters) {
+        requesters.mapValues { (target, requester) ->
+            Modifier.focusRequester(requester).onFocusChanged { focus ->
+                if (focus.isFocused) actualFocus = target
+                else if (actualFocus == target) actualFocus = null
+            }
         }
+    }
+    val anchor: (FocusTarget) -> Modifier = remember(anchors) {
+        { target -> anchors.getValue(target) }
     }
 
     // Immediate retargeting within an already wholly visible row/card is
@@ -329,6 +366,26 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
         }
     }
 
+    fun jumpTo(target: FocusTarget, startOfPage: Boolean = false) {
+        if (target !in requesters) return
+        followFirstApp = false
+        navigationEpoch++
+        focused = target
+        restore = target
+        if (startOfPage) pageOffset = 0
+        rowFor(target)?.let { rowHistory[it.section] = target }
+        requestAttached(target)
+    }
+
+    fun jumpToWatchNext() {
+        val row = rows.firstOrNull { it.section == HomeSection.Programs }
+        val target = row?.targets?.let { targets ->
+            rowHistory[HomeSection.Programs]?.takeIf { it in targets } ?: targets.firstOrNull()
+        }
+        if (target == null) openPanel(Panel.EmptyWatchNext)
+        else jumpTo(target)
+    }
+
     val navigation = Modifier.onPreviewKeyEvent { event ->
         if (event.type == KeyEventType.KeyDown) lastInteractionAtMillis.longValue = SystemClock.elapsedRealtime()
         if (panel != null || !state.loaded) return@onPreviewKeyEvent false
@@ -342,21 +399,28 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
         }
         if (direction != null) {
             if (event.type == KeyEventType.KeyDown) {
+                // Repeat events advance from the latest logical target
+                // even if two keydowns arrive before the next composition.
+                val origin = (restore ?: homeTarget.takeIf { followFirstApp } ?: focused)
+                    .takeIf { it in requesters } ?: first
                 followFirstApp = false
-                // Repeat events advance from the pending target while its
-                // lazy item is being attached, not from stale actual focus.
-                val origin = (restore ?: homeTarget ?: focused).takeIf { it in requesters } ?: first
                 val target = homeNavigationTarget(
                     origin, direction, rows, rowHistory,
                 )
                 if (BuildConfig.DEBUG) Log.d("LumenNavigation", "key=$direction origin=$origin target=$target actual=$actualFocus pending=$restore")
                 if (target != null) {
+                    // A settled, same-row move to an attached/fully visible
+                    // tile can finish synchronously. Pending/offscreen and
+                    // cross-row moves still use the existing recovery effect.
+                    val settledSameRow = restore == null && actualFocus == origin &&
+                        rowFor(origin)?.section == rowFor(target)?.section
                     navigationEpoch++
                     rowFor(origin)?.let { rowHistory[it.section] = origin }
                     focused = target
                     restore = target
                     rowFor(target)?.let { rowHistory[it.section] = target }
                     requestAttached(target)
+                    if (settledSameRow && actualFocus == target) restore = null
                 } else if (actualFocus != origin && restore == null) {
                     focused = origin
                     restore = origin
@@ -369,9 +433,13 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
 
         if (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) {
             if (event.type == KeyEventType.KeyDown) {
+                val intended = (restore ?: homeTarget.takeIf { followFirstApp } ?: focused)
+                    .takeIf { it in requesters } ?: first
                 followFirstApp = false
-                if (restore != null && actualFocus != restore) {
+                if (actualFocus != intended) {
                     suppressSelect = true
+                    // A transient detached or stale child cannot activate
+                    // the previous tile while logical navigation recovers.
                     return@onPreviewKeyEvent true
                 }
                 if (suppressSelect) return@onPreviewKeyEvent true
@@ -384,19 +452,29 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
         }
         false
     }
-    // A static backdrop keeps focus changes local to the tiles and featured shelf.
+    // A static backdrop keeps focus changes local to the focused tile.
+    val essential = preset == HomePreset.Essential
     val backgroundModifier = if (wallpaper != null) Modifier else Modifier.drawWithCache {
-        val background = Brush.verticalGradient(listOf(LumenBackground, LumenBackgroundEnd))
+        val background = Brush.verticalGradient(
+            if (essential) listOf(EssentialBackground, EssentialBackground)
+            else listOf(LumenBackground, LumenBackgroundEnd),
+        )
         onDrawBehind { drawRect(background) }
     }
     BoxWithConstraints(
         navigation.fillMaxSize().then(backgroundModifier)
             .focusRequester(recoveryRequester).focusable(),
     ) {
-        if (wallpaper != null) WallpaperBackdrop(wallpaper, Modifier.matchParentSize())
+        if (wallpaper != null) {
+            WallpaperBackdrop(wallpaperState, Modifier.matchParentSize())
+            // Essential retains a hint of the chosen scene without letting a
+            // loud photograph compete with its compact app-first surface.
+            if (essential && !wallpaperState.dimForEssential)
+                Box(Modifier.matchParentSize().background(EssentialBackground.copy(alpha = .82f)))
+        }
         val hasPrograms = state.programs.isNotEmpty()
-        val dimensions = remember(maxWidth, maxHeight, hasPrograms) {
-            homeLayout(maxWidth.value, maxHeight.value, hasPrograms)
+        val dimensions = remember(maxWidth, maxHeight, hasPrograms, preset) {
+            homeLayout(maxWidth.value, maxHeight.value, hasPrograms, preset)
         }
         val margin = dimensions.margin.dp
         val gap = dimensions.gap.dp
@@ -404,69 +482,98 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
         val videoWidth = dimensions.videoWidth.dp
         val sectionGap = dimensions.sectionGap.dp
         val top = dimensions.top.dp
-        // The content may extend beyond the viewport. Preserve the fixed
-        // wallpaper and reveal lower sections as the viewer navigates down;
-        // don't compress both rails merely to fit every tile on one screen.
-        val shelfHeight = dimensions.shelfHeight.dp
+        val sceneHeight = dimensions.sceneHeight.dp
         Column(Modifier.fillMaxSize().padding(top = top)) {
-            // Fixed system chrome; no change to the header's D-pad targets or the body viewport.
             HomeHeader(
-                margin, anchor, ::recordFocused,
+                margin, dimensions.headerHeight.dp, anchor, recordFocused,
                 onHdmi = { openPanel(Panel.Inputs) },
                 onSettings = { openPanel(Panel.Settings) },
             )
-            // This composition local disables implicit platform pivot scroll
-            // on both axes only for the home viewport. Dialogs retain
-            // Compose's normal focus scrolling.
             CompositionLocalProvider(LocalBringIntoViewSpec provides HomeViewportPolicy) {
-                // The page is a bounded placement viewport, not a Compose
-                // verticalScroll container. Its children have no vertical
-                // bring-into-view responder, so neither native focus search
-                // nor a platform TV pivot can pan the page behind our back.
-                Layout(
-                    modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
-                    content = {
-                    Column(Modifier.fillMaxWidth().padding(bottom = top)) {
-                    Column(rowModifier(HomeSection.Favorites).padding(top = sectionGap / 2)) {
-                        AppRail(favorites, actions, appList, appWidth, margin, gap, anchor,
-                            ::recordFocused, { openPanel(Panel.App(it)) },
-                            { openPanel(Panel.AllApps()) })
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    if (essential) {
+                        EssentialRail(
+                            modifier = Modifier.width(dimensions.sidebarWidth.dp).fillMaxHeight(),
+                            anchor = anchor, onFocus = recordFocused,
+                            onHome = { jumpTo(first, startOfPage = true) },
+                            onApps = { openPanel(Panel.AllApps()) },
+                            onWatchNext = ::jumpToWatchNext,
+                            onPersonalize = { openPanel(Panel.Settings) },
+                        )
                     }
-                    Column(rowModifier(HomeSection.Featured).padding(top = sectionGap)) {
-                        FocusedShelf(state, focusedState, actions,
-                            Modifier.fillMaxWidth().padding(horizontal = margin).height(shelfHeight),
-                            shelfHeight, wallpaper != null,
-                            featuredModifier = if (hasFeatured) anchor(FocusTarget.Featured) else Modifier,
-                            onFeaturedFocus = { recordFocused(FocusTarget.Featured) },
-                            onFeaturedClick = actions::launchProgram)
-                    }
-                    if (state.programs.isNotEmpty()) {
-                        Column(rowModifier(HomeSection.Programs).padding(top = sectionGap)) {
-                            WatchNextRail(state.programs, actions, programList, videoWidth, margin, gap, anchor,
-                                allowOnlineArtwork, ::recordFocused)
+                    // The page remains a bounded placement viewport, not a
+                    // pivot-scrolling container. The graph defines exactly the
+                    // same body order that is rendered below.
+                    Layout(
+                        modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds(),
+                        content = {
+                            Column(Modifier.fillMaxWidth().padding(bottom = top)) {
+                                for (row in rows) key(row.section) {
+                                    when (row.section) {
+                                        HomeSection.Header, HomeSection.Sidebar -> Unit
+                                        HomeSection.Gallery -> Column(rowModifier(row.section)) {
+                                            GalleryMasthead(
+                                                choice = wallpaperState.choice,
+                                                modifier = Modifier.fillMaxWidth().height(sceneHeight).padding(horizontal = margin),
+                                                height = sceneHeight,
+                                                pickerModifier = anchor(FocusTarget.ScenePicker),
+                                                onPickerFocus = { recordFocused(FocusTarget.ScenePicker) },
+                                                onPicker = { openPanel(Panel.Wallpaper) },
+                                            )
+                                        }
+                                        HomeSection.Featured -> featured?.let { item ->
+                                            Column(rowModifier(row.section)) {
+                                                CinemaHero(
+                                                    program = item, actions = actions,
+                                                    allowOnlineArtwork = allowOnlineArtwork,
+                                                    modifier = Modifier.fillMaxWidth().height(sceneHeight).padding(horizontal = margin),
+                                                    height = sceneHeight,
+                                                    resumeModifier = anchor(FocusTarget.Featured),
+                                                    detailsModifier = anchor(FocusTarget.FeaturedDetails),
+                                                    onResumeFocus = { recordFocused(FocusTarget.Featured) },
+                                                    onDetailsFocus = { recordFocused(FocusTarget.FeaturedDetails) },
+                                                    onResume = { actions.launchProgram(item) },
+                                                    onDetails = { openPanel(Panel.ProgramDetails(item.id)) },
+                                                )
+                                            }
+                                        }
+                                        HomeSection.Favorites -> Column(rowModifier(row.section).padding(top = sectionGap / 2)) {
+                                            AppRail(favorites, actions, appList, appWidth, margin, gap, anchor,
+                                                recordFocused, { openPanel(Panel.App(it)) },
+                                                { openPanel(Panel.AllApps()) })
+                                        }
+                                        HomeSection.Programs -> Column(rowModifier(row.section).padding(top = sectionGap)) {
+                                            WatchNextRail(state.programs, actions, programList, videoWidth, margin, gap, anchor,
+                                                allowOnlineArtwork, recordFocused,
+                                                onDetails = { openPanel(Panel.ProgramDetails(it.id)) })
+                                        }
+                                        HomeSection.Scenes -> Column(rowModifier(row.section).padding(top = sectionGap)) {
+                                            GalleryScenesRail(scenes, wallpaperState.choice, sceneList, videoWidth, margin, gap,
+                                                anchor, recordFocused, actions::setWallpaper)
+                                        }
+                                        HomeSection.Explore -> Column(rowModifier(row.section).padding(top = sectionGap)) {
+                                            ExploreRail(moreApps, actions, exploreList, appWidth, margin, gap, anchor,
+                                                recordFocused, { openPanel(Panel.App(it)) })
+                                        }
+                                        HomeSection.Quick -> Column(rowModifier(row.section).padding(top = sectionGap)) {
+                                            QuickActionsRail(state.inputs, actions, quickList, appWidth, margin, gap, anchor,
+                                                recordFocused, { openPanel(Panel.Wallpaper) })
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    ) { measurables, constraints ->
+                        val child = measurables.single().measure(
+                            constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
+                        )
+                        val viewport = constraints.maxHeight
+                        bodyHeight = viewport
+                        val maxOffset = (child.height - viewport).coerceAtLeast(0)
+                        pageMaxOffset = maxOffset
+                        layout(constraints.maxWidth, viewport) {
+                            child.placeRelative(0, -pageOffset.coerceIn(0, maxOffset))
                         }
-                    }
-                    if (moreApps.isNotEmpty()) {
-                        Column(rowModifier(HomeSection.Explore).padding(top = sectionGap)) {
-                            ExploreRail(moreApps, actions, exploreList, appWidth, margin, gap, anchor,
-                                ::recordFocused, { openPanel(Panel.App(it)) })
-                        }
-                    }
-                    Column(rowModifier(HomeSection.Quick).padding(top = sectionGap)) {
-                        QuickActionsRail(state.inputs, actions, quickList, appWidth, margin, gap, anchor,
-                            ::recordFocused, { openPanel(Panel.Wallpaper) })
-                    }
-                    }
-                }) { measurables, constraints ->
-                    val child = measurables.single().measure(
-                        constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
-                    )
-                    val viewport = constraints.maxHeight
-                    bodyHeight = viewport
-                    val maxOffset = (child.height - viewport).coerceAtLeast(0)
-                    pageMaxOffset = maxOffset
-                    layout(constraints.maxWidth, viewport) {
-                        child.placeRelative(0, -pageOffset.coerceIn(0, maxOffset))
                     }
                 }
             }
@@ -490,12 +597,42 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
             onLaunch = { dismiss(); actions.launchApp(it) },
             onClose = ::dismiss,
             initialAppId = open.initialAppId)
+        is Panel.ProgramDetails -> {
+            val item = state.programs.firstOrNull { it.id == open.id }
+            if (item == null) {
+                ModalPanel("Program unavailable", "This item is no longer published by the provider.",
+                    listOf(PanelOption("close", "Close", ::dismiss)), ::dismiss)
+            } else {
+                ProgramDetailsPanel(item, actions, allowOnlineArtwork,
+                    onResume = { dismiss(); actions.launchProgram(item) }, onClose = ::dismiss)
+            }
+        }
+        Panel.EmptyWatchNext -> ModalPanel("Up Next", "Your apps have not published any continue-watching items.",
+            listOf(PanelOption("close", "Close", ::dismiss)), ::dismiss)
+        Panel.Preset -> ModalPanel(
+            "Home layout", null,
+            HomePreset.values().map { choice ->
+                val description = when (choice) {
+                    HomePreset.Gallery -> "An immersive wallpaper and curated scenes."
+                    HomePreset.Cinema -> "A cinematic feature for your latest program."
+                    HomePreset.Essential -> "A compact app-first home with fixed shortcuts."
+                }
+                PanelOption(choice.id, choice.label, selected = choice == preset, secondaryLabel = description) {
+                    // Closing first also handles reselecting the current
+                    // preset (when the keyed Home lifetime stays the same).
+                    dismiss()
+                    actions.setHomePreset(choice)
+                }
+            } + PanelOption("back", "Back", ::closePanel),
+            ::closePanel,
+        )
         Panel.Inputs -> ModalPanel("HDMI inputs", if (state.inputs.isEmpty()) "No HDMI inputs available." else null,
             state.inputs.map { PanelOption(it.id, it.label) { dismiss(); actions.launchHdmi(it) } } + PanelOption("close", "Close", ::dismiss), ::dismiss)
         Panel.Settings -> {
             val detail = "Usage access is off. Apps are sorted alphabetically.".takeUnless { state.usageGranted }
             ModalPanel("Settings", detail,
-                listOf(PanelOption("wallpaper", "Wallpaper") { openPanel(Panel.Wallpaper) },
+                listOf(PanelOption("layout", "Home layout: ${preset.label}") { openPanel(Panel.Preset) },
+                    PanelOption("wallpaper", "Wallpaper") { openPanel(Panel.Wallpaper) },
                     PanelOption("wallpaper-rotation", "Rotation: ${state.prefs.wallpaperRotation.label}") {
                         openPanel(Panel.Rotation)
                     },
@@ -523,7 +660,7 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
             if (state.prefs.wallpaper == WallpaperChoice.Gradient) "Choose a photo to use rotation."
             else "Changes only while Home is idle.",
             WallpaperRotation.values().map { mode ->
-                PanelOption(mode.id, mode.label + if (mode == state.prefs.wallpaperRotation) "  ✓" else "") {
+                PanelOption(mode.id, mode.label, selected = mode == state.prefs.wallpaperRotation) {
                     actions.setWallpaperRotation(mode)
                     panel = Panel.Settings
                 }

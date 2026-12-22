@@ -1,0 +1,98 @@
+name: Android TV runtime review
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '.github/workflows/android-tv-review.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tv-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Verify Gradle wrapper
+        run: echo 'e996d452d2645e70c01c11143ca2d3742734a28da2bf61f25c82bdc288c9e637  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 12266719
+          packages: ''
+      - name: Install clean Android TV emulator image
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'platform-tools' 'emulator' 'system-images;android-34;android-tv;x86'
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Build debug and instrumentation APKs
+        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Boot isolated TV and execute native tests
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p native-review
+          serial=emulator-5560
+          export ANDROID_USER_HOME="$RUNNER_TEMP/lumen-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          # Start the ephemeral runner's adb with one known key before the
+          # emulator starts. Otherwise racing key generation can leave the
+          # clean virtual device unauthorized even though Android booted.
+          adb keygen "$ANDROID_USER_HOME/adbkey"
+          export ADB_VENDOR_KEYS="$ANDROID_USER_HOME/adbkey"
+          adb kill-server || true
+          adb start-server
+          echo no | avdmanager create avd -n lumen-review -k 'system-images;android-34;android-tv;x86' --device tv_1080p -p "$ANDROID_AVD_HOME/lumen-review.avd"
+          test -f "$ANDROID_AVD_HOME/lumen-review.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx lumen-review
+          "$ANDROID_HOME/emulator/emulator" -avd lumen-review -port 5560 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 >native-review/emulator.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..48}; do
+            if ! kill -0 "$pid" 2>/dev/null; then cat native-review/emulator.log; exit 1; fi
+            if adb -s "$serial" get-state 2>/dev/null | grep -qx device; then break; fi
+            sleep 5
+          done
+          adb -s "$serial" get-state
+          timeout 300 bash -c 'until [[ $(adb -s emulator-5560 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 5; done'
+          adb -s "$serial" shell wm size 1920x1080
+          adb -s "$serial" shell wm density 320
+          adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          adb -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
+          adb -s "$serial" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          # Run the visual review first so frames are available even if a later test fails.
+          adb -s "$serial" shell am instrument -w -r -e class 'app.lumen.tv.ui.HomeScreenTest#captureNativePresetReview' app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee native-review/review-tests.txt
+          adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens || true
+          grep -Eq '^OK \([0-9]+ tests?\)' native-review/review-tests.txt
+          adb -s "$serial" shell am instrument -w -r app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee native-review/instrumentation.txt
+          grep -Eq '^OK \([0-9]+ tests?\)' native-review/instrumentation.txt
+      - name: Upload native review evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lumen-native-review
+          path: native-review/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload emulator-only debug APKs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lumen-emulator-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: warn
+          retention-days: 7

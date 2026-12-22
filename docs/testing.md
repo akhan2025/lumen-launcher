@@ -18,12 +18,47 @@ With the Android SDK configured:
 
 The included Compose instrumentation suite can be executed on a compatible Android TV emulator or owned, authorized TV targeting the debug test APK. Building an instrumentation APK does not execute its tests. Record the device and results separately if you run them.
 
+## Multi-preset design checks
+
+The same logical D-pad graph defines visual row order and focus targets. Use
+`Settings → Home layout` to switch between presets; the selected layout must
+persist while all other preferences stay intact.
+
+- **Gallery:** initial focus on the first Favorite or All apps. Up reaches
+  Change scene, then fixed HDMI/Settings; Down reaches the next available row.
+- **Cinema:** when Watch Next has a real program, initial focus is Resume on the
+  feature. Details and resume use the published program. Verify that losing
+  provider data falls back safely to the photo masthead and Favorites.
+- **Essential:** initial focus on Favorites, with Left at the first item moving
+  to the fixed sidebar. Right returns to the associated row, including row
+  history. Home returns to the top, All apps opens the app grid, Watch next
+  jumps to real programs (or an explicit empty panel), and Personalize opens
+  Settings. Up/Down inside the sidebar never scrolls the body.
+- **All modes:** verify rapid D-pad reversals, empty/long lists, fixed header
+  and sidebar geometry, correct focus on Back, and no page movement for a
+  wholly visible horizontal target. Provider art retains its aspect and
+  progress is shown only for valid metadata. Test photo selection using tiny
+  synthetic JPEG fixtures on a dedicated emulator only.
+
+Pure unit tests exercise row reachability across missing-content combinations,
+valid preset IDs, playback rules, panel focus and dimensions at compact and
+large viewports. Instrumentation tests cover actual Compose focus/selection,
+layout switching and dialogs. Compilation of these tests is not execution.
+For runtime validation, inspect screenshots and run the instrumentation suite
+on an explicitly authorized Android TV AVD; use the physical acceptance process
+for hardware-specific behavior and performance. Do not install or send input
+on a physical TV during development without separate authorization.
+
+For local builds, configure a JDK 17, SDK platform 35 and build-tools 34.0.0,
+then run the build gate above. It performs no ADB commands and does not need an
+emulator or television.
+
 ## Physical acceptance
 
 Use the [install and recovery process](installation.md) on a supported/known TV. Before claiming support for another device or firmware, confirm:
 
 - Safe margins, focus visibility and fast directional movement in all rows and settings; return from app launches and application menus.
-- Favorites, hiding/unhiding, pins and wallpaper persistence through app restarts.
+- Layout selection, favorites, hiding/unhiding, pins and wallpaper persistence through app restarts.
 - Available Watch Next demonstrates correct program launch and progress; missing provider data/artwork degrades gracefully.
 - HDMI shortcut behavior, TV settings, physical remote Home/Back/Input, voice search, casting and AirPlay (if supported by the hardware).
 - Actual Home dispatch from outside Lumen, including after reboot, and successful restoration of the prior Home and accessibility settings.
@@ -35,3 +70,52 @@ scripts/test-device.sh --build-label 'release-equivalent, COMMIT' --output /path
 ```
 
 Use an optimized build signed with the same key as the installed build. The script sends remote input and records cold launches, memory, and frames. Treat its results as hardware-specific; they are not universal performance guarantees. Never commit its raw device files or logs.
+
+### Comparative layout benchmark
+
+The [Android TV comparative benchmark](../.github/workflows/android-tv-benchmark.yml)
+runs on one disposable 1080p/API 34 Android TV emulator with software GPU rendering.
+It compares the legacy main revision pinned in the workflow against the current
+Gallery, Cinema and Essential layouts, using minified release builds and ART speed
+compilation. The normal launcher activity is unchanged; a synthetic fixture
+activity is injected only into disposable source archives. The signed fixture APKs
+are deliberately not distributed. **Never use this harness on a real television.**
+
+- Five process-cold launches after warm-up (Android's `am start -W TotalTime`,
+  not device boot time or a fully populated UI readiness metric).
+- Three runs each of 32 horizontal keys, 20 vertical keys and four wallpaper
+  selections using identical 16-app, 12-program and 2-JPEG fixture data.
+- Android HWUI frame counts, jank percentage, median per-run frame-time
+  percentiles and settled process PSS. A UI accessibility preflight checks that
+  fixture tiles appear and reports whether keyboard focus is observable.
+- Download `lumen-benchmark-results/results.json` from the workflow artifacts for
+  individual samples and commit identifiers. MainActivity's startup is measured
+  for default settings; fixture cold start includes synthetic image preparation.
+
+The virtual GPU, CI scheduling, simple synthetic images and lack of the Bravia's
+hardware/real providers limit absolute conclusions. Compare relative results on
+the same run; do not treat these numbers as Sony TV performance or a merge gate
+without a subsequent real-device validation. Jank percentage uses total counted
+HWUI frames, not input events; percentiles are not pooled across runs.
+
+### Comparing an optimization against an approved layout
+
+The comparative workflow defaults to the approved native-layout commit
+`1dda2536cd16fcd4477514e07f95255b3a9421fd`, running Gallery, Cinema and
+Essential **on both revisions**, sequentially on the same TV emulator.
+Manual workflow dispatch can still select the original `legacy` main
+comparison. This costs more CI time but avoids comparing unlike layout
+workloads or separate hosts. Partial workload samples are saved as completed.
+
+The candidate benchmark fixture may also record request-to-first-Compose-draw
+latency for the four explicit wallpaper revisions in each run. This uses a
+monotonic clock, matches the requested wallpaper/revision, and counts missing
+observations instead of substituting zero. It measures the first recorded
+Compose draw of the new image, **not** physical display presentation, nor
+the user-to-intent dispatch delay. The hook is absent on earlier baseline
+revisions; those remain comparable for HWUI and memory metrics only.
+For physical presentation and process/system bottleneck diagnosis, use
+[Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)
+on an explicitly authorized device. The fixture is injected only into temporary
+source archives; no app analytics, private wallpapers, or raw device logs are
+uploaded.

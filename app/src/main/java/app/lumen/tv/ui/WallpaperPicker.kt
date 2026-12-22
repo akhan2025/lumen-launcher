@@ -84,7 +84,7 @@ private object WallpaperThumbnails {
 }
 
 @Composable
-private fun WallpaperPreview(choice: WallpaperChoice, modifier: Modifier) {
+internal fun WallpaperPreview(choice: WallpaperChoice, modifier: Modifier) {
     val context = LocalContext.current.applicationContext
     var image by remember(choice) { mutableStateOf<ImageBitmap?>(null) }
     var loaded by remember(choice) { mutableStateOf(false) }

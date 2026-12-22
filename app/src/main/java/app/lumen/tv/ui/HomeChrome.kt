@@ -1,9 +1,6 @@
 package app.lumen.tv.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
@@ -29,17 +26,14 @@ import kotlin.math.sin
 @Composable
 internal fun HomeHeader(
     margin: Dp,
+    height: Dp,
     anchor: (FocusTarget) -> Modifier,
     onFocus: (FocusTarget) -> Unit,
     onHdmi: () -> Unit,
     onSettings: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = margin).drawBehind {
-            // A fine rule separates fixed system controls from the movable gallery.
-            drawLine(Color.White.copy(alpha = .19f), Offset(0f, size.height - 1.dp.toPx()),
-                Offset(size.width, size.height - 1.dp.toPx()), strokeWidth = 1.dp.toPx())
-        },
+        Modifier.fillMaxWidth().height(height).padding(horizontal = margin),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -61,11 +55,11 @@ internal fun HomeHeader(
             )
         }
         Spacer(Modifier.weight(1f))
-        Clock()
-        Spacer(Modifier.width(21.dp))
         UtilityButton("HDMI", FocusTarget.Hdmi, 88.dp, anchor, onFocus, onHdmi)
         Spacer(Modifier.width(9.dp))
         UtilityButton("Settings", FocusTarget.Settings, 112.dp, anchor, onFocus, onSettings)
+        Spacer(Modifier.width(18.dp))
+        Clock()
     }
 }
 
