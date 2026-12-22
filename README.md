@@ -6,7 +6,7 @@ A native, D-pad-first launcher for Android TV and Google TV. Built in Kotlin wit
 
 ## What it does
 
-- Favorites, all apps, usage-aware ordering and reversible app hiding.
+- Favorites, all apps, usage-aware ordering, manual Favorites order, [personal app collections](docs/collections.md) and reversible app hiding.
 - Three selectable Home layouts that use the same local data, preferences and remote controls.
 - Up Next from the system Watch Next provider, with progress, time remaining and details where published. Press OK to resume; hold OK for details.
 - HDMI shortcuts, system settings shortcuts, local device information, and a persistent clock.
