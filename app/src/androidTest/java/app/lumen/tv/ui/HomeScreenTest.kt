@@ -1011,7 +1011,8 @@ class HomeScreenTest {
         ui.onNode(hasContentDescription("Ambient gallery") and isFocused()).assertIsFocused()
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
         ui.waitUntil(timeoutMillis = 5_000) {
-            ui.onAllNodes(hasText("No photos available")).fetchSemanticsNodes().isNotEmpty()
+            ui.onAllNodes(hasText("No photos available")).fetchSemanticsNodes().isNotEmpty() &&
+                ui.onAllNodes(hasTestTag("ambient-surface") and isFocused()).fetchSemanticsNodes().isNotEmpty()
         }
         back()
         tile("Settings").assertIsFocused()

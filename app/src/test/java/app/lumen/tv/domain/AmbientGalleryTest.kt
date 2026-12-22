@@ -50,6 +50,7 @@ class AmbientGalleryTest {
         assertEquals("Claude Monet — Musée", ambientCredit("Claude Monet — Musée"))
         assertNull(ambientCredit("A\nB"))
         assertNull(ambientCredit("A\u202eB"))
+        assertNull(ambientCredit("A" + String(Character.toChars(0xE0001)) + "B"))
         assertNull(ambientCredit(""))
         assertNull(ambientCredit("x".repeat(161)))
     }

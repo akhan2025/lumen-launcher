@@ -44,7 +44,9 @@ internal const val AmbientCreditMaxBytes = 1024
 /** The sidecar is display-only text; reject control characters and long captions. */
 internal fun ambientCredit(text: String): String? {
     val credit = text.trim()
-    if (credit.isEmpty() || credit.length > 160 || credit.any { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) {
+    if (credit.isEmpty() || credit.length > 160 || credit.codePoints().anyMatch {
+            Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt()
+        }) {
         return null
     }
     return credit
