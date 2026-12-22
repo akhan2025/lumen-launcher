@@ -44,6 +44,49 @@ internal fun FocusTile(
     // and animation frames on low-power TVs; the crisp outline responds
     // immediately to the remote while tile geometry remains unchanged.
     val shape = remember(radius) { RoundedCornerShape(radius) }
+    // Keep the cached paths/brushes attached when a parent recomposes
+    // for unrelated content. Only size, visual styling and the focus draw
+    // state should affect this edge, not freshly allocated draw lambdas.
+    val edge = remember(radius, accent, idleBorderAlpha) {
+        Modifier.drawWithCache {
+            val corner = radius.toPx()
+            val activeWidth = 2.5.dp.toPx()
+            val idleWidth = 1.dp.toPx()
+            val activeColor = accent?.let { lerp(Color.White, it, .58f) } ?: Color(0xFFF0D7AB)
+            // A static glass-style edge: opalescent on top and
+            // saturated below, without any actual blur/composition.
+            val highlight = Brush.verticalGradient(
+                listOf(lerp(activeColor, Color.White, .35f), activeColor),
+            )
+            val idleColor = Color.White.copy(alpha = idleBorderAlpha)
+            val activeBorder = Stroke(activeWidth)
+            val activeUnderlay = Stroke(activeWidth + 1.75.dp.toPx())
+            val idleBorder = Stroke(idleWidth)
+            val underlayColor = Color.Black.copy(alpha = .42f)
+            val activeOrigin = Offset(activeWidth / 2f, activeWidth / 2f)
+            val idleOrigin = Offset(idleWidth / 2f, idleWidth / 2f)
+            val activeBounds = Size((size.width - activeWidth).coerceAtLeast(0f),
+                (size.height - activeWidth).coerceAtLeast(0f))
+            val idleBounds = Size((size.width - idleWidth).coerceAtLeast(0f),
+                (size.height - idleWidth).coerceAtLeast(0f))
+            val activeCorners = CornerRadius((corner - activeWidth / 2f).coerceAtLeast(0f))
+            val idleCorners = CornerRadius((corner - idleWidth / 2f).coerceAtLeast(0f))
+            onDrawWithContent {
+                drawContent()
+                // Resolve focus in the draw phase; no per-key
+                // geometry changes, remeasurement or scaling.
+                if (focused) {
+                    drawRoundRect(underlayColor, activeOrigin, activeBounds, activeCorners,
+                        style = activeUnderlay)
+                    drawRoundRect(highlight, activeOrigin, activeBounds, activeCorners,
+                        style = activeBorder)
+                } else if (idleBorderAlpha > 0f) {
+                    drawRoundRect(idleColor, idleOrigin, idleBounds, idleCorners,
+                        style = idleBorder)
+                }
+            }
+        }
+    }
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
@@ -65,44 +108,7 @@ internal fun FocusTile(
     ) {
         Box(
             Modifier.fillMaxSize().clip(shape)
-                .drawWithCache {
-                    val corner = radius.toPx()
-                    val activeWidth = 2.5.dp.toPx()
-                    val idleWidth = 1.dp.toPx()
-                    val activeColor = accent?.let { lerp(Color.White, it, .58f) } ?: Color(0xFFF0D7AB)
-                    // A static glass-style edge: opalescent on top and
-                    // saturated below, without any actual blur/composition.
-                    val highlight = Brush.verticalGradient(
-                        listOf(lerp(activeColor, Color.White, .35f), activeColor),
-                    )
-                    val idleColor = Color.White.copy(alpha = idleBorderAlpha)
-                    val activeBorder = Stroke(activeWidth)
-                    val activeUnderlay = Stroke(activeWidth + 1.75.dp.toPx())
-                    val idleBorder = Stroke(idleWidth)
-                    val underlayColor = Color.Black.copy(alpha = .42f)
-                    val activeOrigin = Offset(activeWidth / 2f, activeWidth / 2f)
-                    val idleOrigin = Offset(idleWidth / 2f, idleWidth / 2f)
-                    val activeBounds = Size((size.width - activeWidth).coerceAtLeast(0f),
-                        (size.height - activeWidth).coerceAtLeast(0f))
-                    val idleBounds = Size((size.width - idleWidth).coerceAtLeast(0f),
-                        (size.height - idleWidth).coerceAtLeast(0f))
-                    val activeCorners = CornerRadius((corner - activeWidth / 2f).coerceAtLeast(0f))
-                    val idleCorners = CornerRadius((corner - idleWidth / 2f).coerceAtLeast(0f))
-                    onDrawWithContent {
-                        drawContent()
-                        // Resolve focus in the draw phase; no per-key
-                        // geometry changes, remeasurement or scaling.
-                        if (focused) {
-                            drawRoundRect(underlayColor, activeOrigin, activeBounds, activeCorners,
-                                style = activeUnderlay)
-                            drawRoundRect(highlight, activeOrigin, activeBounds, activeCorners,
-                                style = activeBorder)
-                        } else if (idleBorderAlpha > 0f) {
-                            drawRoundRect(idleColor, idleOrigin, idleBounds, idleCorners,
-                                style = idleBorder)
-                        }
-                    }
-                },
+                .then(edge),
             content = content,
         )
     }

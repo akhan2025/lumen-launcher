@@ -37,6 +37,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import app.lumen.tv.data.WallpaperFiles
+import app.lumen.tv.data.WallpaperThumbnailKey
+import app.lumen.tv.data.WallpaperThumbnailLoader
 import app.lumen.tv.domain.WallpaperChoice
 import java.io.File
 import java.io.IOException
@@ -47,39 +49,35 @@ import kotlinx.coroutines.withContext
 // Decode only small previews (even when a thumbnail is absent). The
 // byte-accounted cache is bounded at 2 MiB and all file/cache work is on IO.
 private object WallpaperThumbnails {
-    private val cache = object : LruCache<String, ImageBitmap>(2 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+    private val cache = object : LruCache<WallpaperThumbnailKey, ImageBitmap>(2 * 1024 * 1024) {
+        override fun sizeOf(key: WallpaperThumbnailKey, value: ImageBitmap): Int = value.width * value.height * 4
     }
+    private val loader = WallpaperThumbnailLoader<ImageBitmap>(
+        cached = { key -> cache.get(key) },
+        store = { key, bitmap -> cache.put(key, bitmap) },
+        decode = { file -> decode(file) },
+    )
 
-    fun get(context: Context, choice: WallpaperChoice): ImageBitmap? {
-        return WallpaperFiles.source(context, choice, thumbnail = true)?.let { getFile(it) }
-            ?: WallpaperFiles.source(context, choice)?.let { getFile(it) }
-    }
+    suspend fun get(context: Context, choice: WallpaperChoice): ImageBitmap? =
+        loader.load { WallpaperFiles.source(context, choice, thumbnail = true) }
+            ?: loader.load { WallpaperFiles.source(context, choice) }
 
-    private fun getFile(file: File): ImageBitmap? {
-        // Replacing an existing local pack while the app is alive must not
-        // leave old thumbnails in the cache.
-        val key = "${file.path}:${file.lastModified()}:${file.length()}"
-        cache.get(key)?.let { return it }
-        val bitmap = try {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
-                val width = info.size.width
-                val height = info.size.height
-                val scale = minOf(1.0, 320.0 / width, 180.0 / height)
-                decoder.setTargetSize((width * scale).roundToInt().coerceAtLeast(1),
-                    (height * scale).roundToInt().coerceAtLeast(1))
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                decoder.setMemorySizePolicy(ImageDecoder.MEMORY_POLICY_LOW_RAM)
-            }.asImageBitmap()
-        } catch (_: IOException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        }
-        bitmap?.let { cache.put(key, it) }
-        return bitmap
+    private fun decode(file: File): ImageBitmap? = try {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+            val width = info.size.width
+            val height = info.size.height
+            val scale = minOf(1.0, 320.0 / width, 180.0 / height)
+            decoder.setTargetSize((width * scale).roundToInt().coerceAtLeast(1),
+                (height * scale).roundToInt().coerceAtLeast(1))
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setMemorySizePolicy(ImageDecoder.MEMORY_POLICY_LOW_RAM)
+        }.asImageBitmap()
+    } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: SecurityException) {
+        null
     }
 }
 
@@ -89,7 +87,7 @@ internal fun WallpaperPreview(choice: WallpaperChoice, modifier: Modifier) {
     var image by remember(choice) { mutableStateOf<ImageBitmap?>(null) }
     var loaded by remember(choice) { mutableStateOf(false) }
     LaunchedEffect(context, choice) {
-        image = withContext(Dispatchers.IO) { WallpaperThumbnails.get(context, choice) }
+        image = WallpaperThumbnails.get(context, choice)
         loaded = true
     }
     val preview = image
