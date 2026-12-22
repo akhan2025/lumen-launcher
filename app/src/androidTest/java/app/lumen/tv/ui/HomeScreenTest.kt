@@ -837,8 +837,17 @@ class HomeScreenTest {
         repeat(5) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT) }
         awaitDialogFocus("Save")
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitDialogFocus("Back")
+        // Verify submission independently of focus in the successor dialog.
+        // A stale click callback must fail here, not masquerade as a timeout.
+        ui.runOnIdle {
+            assertEquals(emptyList<AppCollection>(), state.value.prefs.collections)
+            val pending = requireNotNull(pendingCollectionCreate) {
+                "Remote Save did not submit a collection"
+            }
+            assertEquals("A", pending.name)
+        }
         ui.onNodeWithText("Creating collection").assertIsDisplayed()
+        awaitDialogFocus("Back")
         ui.runOnIdle {
             assertEquals(emptyList<AppCollection>(), state.value.prefs.collections)
             val pending = requireNotNull(pendingCollectionCreate)

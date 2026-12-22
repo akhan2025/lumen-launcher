@@ -40,12 +40,21 @@ internal fun CollectionNamePanel(
     var upper by remember { mutableStateOf(initialName.isEmpty()) }
     var attemptedSave by remember { mutableStateOf(false) }
     val error = collectionNameError(value, collections, existingId)
+    val currentCollections by rememberUpdatedState(collections)
+    val currentExistingId by rememberUpdatedState(existingId)
+    val currentOnSave by rememberUpdatedState(onSave)
     fun append(character: String) {
         if (value.length + character.length <= MaxCollectionName) value += character
     }
     fun submit() {
         attemptedSave = true
-        if (error == null) onSave(value.trim())
+        // The remote key may outlive the composition that first supplied
+        // its click lambda. Validate the current buffer and collection list
+        // at activation (not the error captured when the key was composed).
+        val name = value.trim()
+        if (collectionNameError(name, currentCollections, currentExistingId) == null) {
+            currentOnSave(name)
+        }
     }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -99,7 +108,7 @@ internal fun CollectionNamePanel(
                     NameKey("Hyphen", "-", Modifier.weight(1f).height(height), onClick = { append("-") })
                     NameKey("Apostrophe", "'", Modifier.weight(1f).height(height), onClick = { append("'") })
                     NameKey("Backspace", "⌫", Modifier.weight(1f).height(height), onClick = { value = value.dropLast(1) })
-                    NameKey("Save", "Save", Modifier.weight(1.2f).height(height), onClick = ::submit, primary = true)
+                    NameKey("Save", "Save", Modifier.weight(1.2f).height(height), onClick = { submit() }, primary = true)
                     NameKey("Cancel", "Cancel", Modifier.weight(1.3f).height(height), onClick = onClose)
                 }
             }
@@ -124,7 +133,11 @@ private fun NameKey(
     onFocus: () -> Unit = {},
     primary: Boolean = false,
 ) {
-    FocusTile(description, modifier, onClick, onFocus, radius = 7.dp,
+    val currentClick by rememberUpdatedState(onClick)
+    // Keep the TV surface's handler stable while the action itself follows
+    // the current key label/case and save validation across recompositions.
+    val activate = remember { { currentClick() } }
+    FocusTile(description, modifier, activate, onFocus, radius = 7.dp,
         containerColor = if (primary) Color(0xE32E3A4A) else TileBase) {
         Text(label, Modifier.align(Alignment.Center), color = Color.White,
             fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
