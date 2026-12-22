@@ -964,6 +964,37 @@ class HomeScreenTest {
         tile("Beta in Music").assertIsFocused()
     }
 
+    @Test fun lowerFocusedRowRemainsVisibleAfterContextualShelfChanges() {
+        state.value = state.value.copy(programs = emptyList(), prefs = state.value.prefs.copy(
+            favorites = listOf(alpha.id, beta.id),
+            collections = listOf(
+                AppCollection("film", "Film", listOf(alpha.id)),
+                AppCollection("music", "Music", listOf(beta.id)),
+            ),
+        ))
+        start()
+        repeat(6) {
+            if (ui.onAllNodes(hasContentDescription("Game console") and isFocused())
+                    .fetchSemanticsNodes().isEmpty()) key(Key.DirectionDown)
+        }
+        tile("Game console").assertIsFocused().assertIsDisplayed()
+        val header = tile("Settings").fetchSemanticsNode().boundsInRoot
+        ui.runOnIdle {
+            state.value = state.value.copy(prefs = state.value.prefs.copy(
+                collections = state.value.prefs.collections.map { it.copy(showOnHome = true) },
+            ))
+        }
+        tile("Game console").assertIsFocused().assertIsDisplayed()
+        assertEquals(header, tile("Settings").fetchSemanticsNode().boundsInRoot)
+        ui.runOnIdle {
+            state.value = state.value.copy(prefs = state.value.prefs.copy(
+                collections = state.value.prefs.collections.map { it.copy(showOnHome = false) },
+            ))
+        }
+        tile("Game console").assertIsFocused().assertIsDisplayed()
+        assertEquals(header, tile("Settings").fetchSemanticsNode().boundsInRoot)
+    }
+
     @Test fun remoteEnablesCollectionAndMovesItsHomeShelfEarlier() {
         state.value = state.value.copy(programs = emptyList(), prefs = state.value.prefs.copy(
             favorites = listOf(alpha.id, beta.id),

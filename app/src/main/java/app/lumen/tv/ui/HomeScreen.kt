@@ -281,10 +281,12 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
     LaunchedEffect(targetList) {
         if (panel == null) {
             if (focused !in requesters) restore = recoverFocus(focused)
-            else if ((focused is FocusTarget.CollectionApp || focused is FocusTarget.CollectionOpen) && restore == null) {
-                // A stored reorder or removal above a still-focused contextual
-                // shelf can shift its geometry without changing its identity.
-                // Re-reveal that target using the same minimum-distance path.
+            else if (!followFirstApp && restore == null &&
+                rowFor(focused)?.section?.let { it != HomeSection.Header && it != HomeSection.Sidebar } == true) {
+                // Inserting, moving or removing a collection can shift any
+                // lower scrollable row while the focused tile survives.
+                // Re-reveal through the same minimum-distance path; a wholly
+                // visible tile still needs no page movement.
                 restore = focused
             }
         }
