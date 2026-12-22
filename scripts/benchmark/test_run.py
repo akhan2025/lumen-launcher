@@ -1,6 +1,7 @@
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import Mock, patch
-from run import Bench, parse_gfx, parse_pss, parse_start, parse_wallpaper_draws, summarize
+from run import Bench, benchmark_schedule, parse_focus_probe, parse_gfx, parse_pss, parse_start, parse_ui, parse_wallpaper_draws, summarize
 
 class ParserTest(unittest.TestCase):
     def test_start(self):
@@ -47,6 +48,8 @@ wallpaper choice=coast revision=5 request_to_draw_ns=5000000"""
         self.assertEqual(summary["wallpaper_draws_expected"], 4)
         self.assertEqual(summary["wallpaper_draws_observed"], 3)
         self.assertEqual(summary["median_request_to_first_draw_ms"], 10)
+        self.assertEqual(summary["min_run_p95_ms"], 12)
+        self.assertEqual(summary["max_run_p95_ms"], 12)
 
     def test_unknown_launch_retries_without_fabricating_timing(self):
         b = Bench.__new__(Bench)
@@ -56,6 +59,86 @@ wallpaper choice=coast revision=5 request_to_draw_ns=5000000"""
         with patch("run.time.sleep"):
             self.assertEqual(b.launch("fixture"), 1234)
         self.assertEqual(b.untimed_launch_retries, 1)
+
+    def test_focus_resolution_does_not_treat_a_whole_row_as_a_focused_tile(self):
+        root = ET.fromstring("""<hierarchy><node focused="true" bounds="[0,0][100,50]">
+          <node content-desc="Bench App 01" bounds="[0,0][50,50]"/>
+          <node content-desc="Bench App 02" bounds="[50,0][100,50]"/>
+        </node></hierarchy>""")
+        self.assertEqual(parse_ui(root)["focus"], [""])
+        self.assertTrue(parse_ui(root)["app_visible"])
+
+    def test_focus_resolution_with_compose_descendant_or_exact_bounds(self):
+        root = ET.fromstring("""<hierarchy>
+          <node focused="true" bounds="[0,0][10,10]"><node content-desc="Bench App 01"/></node>
+          <node focused="true" bounds="[10,0][20,10]"/>
+          <node content-desc="Bench App 02" bounds="[10,0][20,10]"/>
+          <node text="Bench Program 01"/>
+        </hierarchy>""")
+        parsed = parse_ui(root)
+        self.assertEqual(parsed["focus"], ["Bench App 01", "Bench App 02"])
+        self.assertTrue(parsed["app_visible"])
+        self.assertTrue(parsed["program_visible"])
+
+    def test_focus_probe_tracks_gain_and_loss_instead_of_last_log_line(self):
+        raw = """--------- beginning of main
+I/LumenBenchmarkFocus( 123): focused=true label=Bench App 01
+I/LumenBenchmarkFocus( 123): focused=true label=Bench App 02
+I/LumenBenchmarkFocus( 123): focused=false label=Bench App 01
+I/LumenBenchmarkFocus( 123): focused=false label=Settings
+"""
+        self.assertEqual(parse_focus_probe(raw), ["Bench App 02"])
+        self.assertEqual(parse_focus_probe(raw + "I/LumenBenchmarkFocus( 123): focused=false label=Bench App 02"), [])
+        self.assertEqual(parse_focus_probe("unrelated focused=true label=Bench App 01"), [])
+
+    def test_preflight_uses_probe_when_accessibility_label_is_missing(self):
+        b = Bench.__new__(Bench)
+        b.favorites = Mock()
+        b.ui = Mock(side_effect=[{"app_visible": True, "focus": [""]} for _ in range(3)])
+        b.fixture_focus = Mock(side_effect=[["Bench App 01"], ["Bench App 02"], ["Scene: Coast"]])
+        b.keys = Mock()
+        with patch("run.time.sleep"):
+            result = b.preflight("gallery")
+        self.assertTrue(result["horizontal_focus_verified"])
+        self.assertEqual(result["horizontal_focus_source"], "fixture_focus_probe")
+        b.favorites.assert_called_once_with("gallery", observe_focus=True)
+
+    def test_preflight_rejects_unchanged_or_nonfavorite_probe_focus(self):
+        for initial, after in [(["Bench App 01"], ["Bench App 01"]),
+                               (["Settings"], ["Bench App 01"])]:
+            b = Bench.__new__(Bench)
+            b.favorites = Mock()
+            b.ui = Mock(side_effect=[{"app_visible": True, "focus": [""]} for _ in range(2)])
+            b.fixture_focus = Mock(side_effect=[initial, after])
+            b.keys = Mock()
+            with patch("run.time.sleep"), self.assertRaises(RuntimeError):
+                b.preflight("gallery")
+
+    def test_layout_pairs_run_adjacent_and_alternate_first_apk(self):
+        schedule = benchmark_schedule(True)
+        self.assertEqual(schedule, [
+            ("baseline", "gallery"), ("candidate", "gallery"),
+            ("candidate", "cinema"), ("baseline", "cinema"),
+            ("baseline", "essential"), ("candidate", "essential"),
+        ])
+        self.assertEqual(benchmark_schedule(False), [
+            ("baseline", "legacy"), ("candidate", "gallery"),
+            ("candidate", "cinema"), ("candidate", "essential"),
+        ])
+
+    def test_wallpaper_timing_opt_in_is_explicit(self):
+        b = Bench.__new__(Bench)
+        b.untimed_launch_retries = 0
+        b.shell = Mock(return_value="Status: ok\nTotalTime: 100")
+        with patch("run.time.sleep"):
+            b.launch("fixture", "gallery")
+            b.shell.assert_called_with("am", "start", "-W", "-n", "fixture", "--es", "preset", "gallery")
+            b.launch("fixture", "gallery", observe_wallpaper_draw=True)
+            b.shell.assert_called_with("am", "start", "-W", "-n", "fixture", "--es", "preset", "gallery",
+                                       "--ez", "wallpaper_timing", "true")
+            b.launch("fixture", "gallery", observe_focus=True)
+            b.shell.assert_called_with("am", "start", "-W", "-n", "fixture", "--es", "preset", "gallery",
+                                       "--ez", "focus_preflight", "true")
 
     def test_refuses_physical(self):
         with self.assertRaises(ValueError):

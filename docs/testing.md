@@ -89,8 +89,9 @@ Use an optimized build signed with the same key as the installed build. The scri
 
 The [Android TV comparative benchmark](../.github/workflows/android-tv-benchmark.yml)
 runs on one disposable 1080p/API 34 Android TV emulator with software GPU rendering.
-It compares the legacy main revision pinned in the workflow against the current
-Gallery, Cinema and Essential layouts, using minified release builds and ART speed
+It compares the pinned merged optimized revision (or a selected historical
+baseline) against the current Gallery, Cinema and Essential layouts, using
+minified release builds and ART speed
 compilation. The normal launcher activity is unchanged; a synthetic fixture
 activity is injected only into disposable source archives. The signed fixture APKs
 are deliberately not distributed. **Never use this harness on a real television.**
@@ -100,8 +101,17 @@ are deliberately not distributed. **Never use this harness on a real television.
 - Three runs each of 32 horizontal keys, 20 vertical keys and four wallpaper
   selections using identical 16-app, 12-program and 2-JPEG fixture data.
 - Android HWUI frame counts, jank percentage, median per-run frame-time
-  percentiles and settled process PSS. A UI accessibility preflight checks that
-  fixture tiles appear and reports whether keyboard focus is observable.
+  percentiles, per-run p95 ranges and settled process PSS. A UI accessibility
+  preflight checks that fixture tiles appear and reports whether two distinct,
+  uniquely identified focused app tiles can be observed. A checked patch to
+  each disposable archive's FocusTile callback reports actual gain/loss events
+  only for the explicitly enabled synthetic preflight. Filtered, current-
+  process events establish the current focus rather than assuming the newest
+  log line is still active. This probe is not in production source, and no
+  callback is enabled for the measured workloads. UIAutomator evidence is
+  retained as a fallback: a unique descendant label or an exactly matching
+  labeled node bounding box may identify an otherwise unlabeled focus node;
+  an ambiguous row or window does not.
 - Download `lumen-benchmark-results/results.json` from the workflow artifacts for
   individual samples and commit identifiers. MainActivity's startup is measured
   for default settings; fixture cold start includes synthetic image preparation.
@@ -114,22 +124,55 @@ HWUI frames, not input events; percentiles are not pooled across runs.
 
 ### Comparing an optimization against an approved layout
 
-The comparative workflow defaults to the approved native-layout commit
-`1dda2536cd16fcd4477514e07f95255b3a9421fd`, running Gallery, Cinema and
-Essential **on both revisions**, sequentially on the same TV emulator.
-Manual workflow dispatch can still select the original `legacy` main
-comparison. This costs more CI time but avoids comparing unlike layout
-workloads or separate hosts. Partial workload samples are saved as completed.
+The comparative workflow defaults to the merged optimized-layout source commit
+`61f4dba6665ee6f83652134cce009fd83d838c18`, running Gallery, Cinema and
+Essential **on both revisions**. Manual workflow dispatch can still select
+`approved` (`1dda2536cd16fcd4477514e07f95255b3a9421fd`) or the original
+`legacy` main comparison. Matched layout groups run adjacent, alternating
+which APK goes first per layout. Each group is reinstalled, cleared and ART
+speed-compiled; the default MainActivity cold-start samples are collected
+once per revision. This reduces run-order and cross-layout state confounding,
+but it is not full randomization or hardware measurement. The result includes
+the actual layout order, per-run samples, min/max p95 and partially completed
+groups.
 
-The candidate benchmark fixture may also record request-to-first-Compose-draw
-latency for the four explicit wallpaper revisions in each run. This uses a
-monotonic clock, matches the requested wallpaper/revision, and counts missing
-observations instead of substituting zero. It measures the first recorded
-Compose draw of the new image, **not** physical display presentation, nor
-the user-to-intent dispatch delay. The hook is absent on earlier baseline
-revisions; those remain comparable for HWUI and memory metrics only.
+When a revision exposes the optional first-draw hook, a **separate**
+`wallpaper_timing` workload explicitly enables it and records request-to-first-
+Compose-draw latency for four explicit wallpaper revisions per run. This uses
+a monotonic clock, matches the requested wallpaper/revision, and counts missing
+observations instead of substituting zero. The primary horizontal, vertical
+and wallpaper frame-time workloads never enable the benchmark observer. The
+timing workload also reports HWUI data, useful as an indicative check on
+instrumentation overhead, but the two workloads run at different times and
+are not a randomized observer-effect experiment.
+
+The hook is present in the optimized baseline, allowing a matched timing
+comparison by default. The older approved and legacy baselines remain
+comparable for HWUI and memory only. Request-to-first-Compose-draw measures
+the first recorded draw of the new image, **not** physical display
+presentation, nor the user-to-intent dispatch delay.
 For physical presentation and process/system bottleneck diagnosis, use
 [Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)
 on an explicitly authorized device. The fixture is injected only into temporary
 source archives; no app analytics, private wallpapers, or raw device logs are
 uploaded.
+
+### P1 source hypotheses
+
+Scene previews and the wallpaper picker share a bounded 2 MiB thumbnail cache.
+Their decoder is now coroutine-gated: simultaneous requests reuse a successful
+decode, file identity is checked inside the gate and after decode, and canceled
+requests cannot publish stale pixels. Serializing small decodes trades some
+parallel thumbnail throughput for bounded in-flight allocation and a lower
+risk of overlapping work during launcher wallpaper loading. Full-size home
+wallpapers use their existing independent bounded decoder so a preview queue
+cannot block a requested backdrop. Tile edges keep their static cached draw
+modifier across unrelated parent composition changes, retaining identical
+focus behavior and visual treatment.
+
+These are source-level changes, not demonstrated frame-time improvements.
+The earlier sequential software-rendered comparison (run 50966374605,
+approved to optimized) had mixed results and a candidate-only timing hook.
+Keep performance issues open until the comparative workflow and native
+focus tests have been reviewed; use physical acceptance before making
+hardware claims.
