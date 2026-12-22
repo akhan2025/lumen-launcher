@@ -147,7 +147,7 @@ private fun decodeAppIds(value: String?): List<String>? {
 internal fun encodeCollections(collections: List<AppCollection>): String =
     JSONArray(normalizeCollections(collections).map { collection ->
         JSONObject().put("id", collection.id).put("name", collection.name)
-            .put("apps", JSONArray(collection.appIds))
+            .put("apps", JSONArray(collection.appIds)).put("showOnHome", collection.showOnHome)
     }).toString()
 
 internal fun decodeCollections(value: String?): List<AppCollection> {
@@ -160,7 +160,8 @@ internal fun decodeCollections(value: String?): List<AppCollection> {
             val name = item.opt("name") as? String ?: return@mapNotNull null
             val apps = item.optJSONArray("apps")
             AppCollection(id, name, if (apps == null) emptyList() else
-                (0 until apps.length()).mapNotNull { apps.opt(it) as? String })
+                (0 until apps.length()).mapNotNull { apps.opt(it) as? String },
+                showOnHome = item.opt("showOnHome") == true)
         })
     } catch (_: JSONException) {
         emptyList()

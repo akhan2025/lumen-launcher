@@ -189,4 +189,28 @@ class MultiPresetNavigationTest {
         }
         return visited
     }
+    @Test fun contextualShelvesHaveUniqueTargetsAndIndependentHistoryAcrossAllPresets() {
+        val shared = AppTile("shared", "Shared", "shared/.Main")
+        val second = AppTile("other", "Other", "other/.Main")
+        val collections = listOf(HomeCollectionShelf("film", "Film", listOf(shared, second), 2),
+            HomeCollectionShelf("music", "Music", listOf(shared, second), 2))
+        for (preset in HomePreset.values()) {
+            val graph = homeRows(preset, listOf(shared), emptyList(), emptyList(), emptyList(), emptyList(), collections)
+            val firstRow = HomeSection.Collection("film")
+            val secondRow = HomeSection.Collection("music")
+            val filmStart = FocusTarget.CollectionApp("film", shared.id)
+            val filmSecond = FocusTarget.CollectionApp("film", second.id)
+            val filmOpen = FocusTarget.CollectionOpen("film")
+            val musicStart = FocusTarget.CollectionApp("music", shared.id)
+            val musicSecond = FocusTarget.CollectionApp("music", second.id)
+            assertEquals(listOf(firstRow, secondRow), graph.map { it.section }.filterIsInstance<HomeSection.Collection>())
+            assertEquals(graph.flatMap { it.targets }.size, graph.flatMap { it.targets }.toSet().size)
+            assertEquals(filmStart, homeNavigationTarget(FocusTarget.App(shared.id), HomeDirection.Down, graph, emptyMap()))
+            assertEquals(filmSecond, homeNavigationTarget(filmStart, HomeDirection.Right, graph, emptyMap()))
+            assertEquals(filmOpen, homeNavigationTarget(filmSecond, HomeDirection.Right, graph, emptyMap()))
+            assertEquals(musicStart, homeNavigationTarget(filmOpen, HomeDirection.Down, graph, emptyMap()))
+            assertEquals(filmSecond, homeNavigationTarget(musicSecond, HomeDirection.Up, graph, mapOf(firstRow to filmSecond)))
+            assertEquals(musicSecond, homeNavigationTarget(filmSecond, HomeDirection.Down, graph, mapOf(secondRow to musicSecond)))
+        }
+    }
 }

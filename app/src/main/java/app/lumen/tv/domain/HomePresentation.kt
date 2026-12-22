@@ -14,6 +14,8 @@ sealed class FocusTarget {
     data class App(val id: String) : FocusTarget()
     data class Program(val id: Long) : FocusTarget()
     data class ExploreApp(val id: String) : FocusTarget()
+    data class CollectionApp(val collectionId: String, val appId: String) : FocusTarget()
+    data class CollectionOpen(val collectionId: String) : FocusTarget()
     data class Input(val id: String) : FocusTarget()
     object QuickWallpaper : FocusTarget()
     object QuickAmbient : FocusTarget()
