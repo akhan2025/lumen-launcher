@@ -82,6 +82,19 @@ jobs:
           adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-after-suite || true
           test "$suite_exit" -eq 0
           grep -Eq '^OK \([0-9]+ tests?\)' native-review/instrumentation.txt
+
+          # A second, smaller TV viewport checks the exhibition navigation
+          # without re-running every unrelated Home test. These are synthetic
+          # fixtures on this same disposable emulator, never a real television.
+          adb -s "$serial" shell am force-stop app.lumen.tv
+          adb -s "$serial" shell wm size 1280x720
+          adb -s "$serial" shell wm density 240
+          adb -s "$serial" shell rm -rf /sdcard/Android/data/app.lumen.tv/files/lumen-native-review
+          compact_exit=0
+          adb -s "$serial" shell am instrument -w -r -e class 'app.lumen.tv.ui.HomeScreenTest#ambientGalleryFromQuickAccessAndScenesRestoresFocusWithoutChangingWallpaper' app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee native-review/ambient-720p.txt || compact_exit=$?
+          adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-720p || true
+          test "$compact_exit" -eq 0
+          grep -Eq '^OK \([0-9]+ tests?\)' native-review/ambient-720p.txt
       - name: Upload native review evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
