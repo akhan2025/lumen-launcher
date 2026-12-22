@@ -1151,21 +1151,29 @@ class HomeScreenTest {
             .none { File(root, it).exists() })
         org.junit.Assume.assumeTrue(!File(root, "ambient/catalog.json").exists())
         org.junit.Assume.assumeTrue(!File(root, "wallpapers/monet.credit.txt").exists())
+        val cityPhoto = File(root, "ambient/lumen-fixture-city.jpg")
+        org.junit.Assume.assumeTrue(!cityPhoto.exists())
         val created = mutableListOf<File>()
         try {
-            listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast, WallpaperChoice.Monet).forEachIndexed { index, choice ->
-                val photo = File(root, requireNotNull(choice.filePath))
+            val legacy = listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast, WallpaperChoice.Monet,
+                WallpaperChoice.Elephant).map { File(root, requireNotNull(it.filePath)) }
+            (legacy + cityPhoto).forEachIndexed { index, photo ->
                 requireNotNull(photo.parentFile).mkdirs()
                 created += photo
                 // Purpose-built software gradient for this isolated review only.
                 // Portrait fixture tests that Fit retains side mattes
                 // while Fill explicitly crops to a full screen.
-                val width = if (choice == WallpaperChoice.Monet) 360 else 640
-                val height = if (choice == WallpaperChoice.Monet) 640 else 360
+                val width = if (index == 2) 360 else 640
+                val height = if (index == 2) 640 else 360
                 val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 try {
-                    val colors = if (index == 0) intArrayOf(0xff183043.toInt(), 0xffd19c6a.toInt())
-                        else intArrayOf(0xff203c35.toInt(), 0xff9bb8a3.toInt())
+                    val colors = when (index) {
+                        0 -> intArrayOf(0xff183043.toInt(), 0xffd19c6a.toInt())
+                        1 -> intArrayOf(0xff164d68.toInt(), 0xffa3b7e4.toInt())
+                        2 -> intArrayOf(0xff203c35.toInt(), 0xff9bb8a3.toInt())
+                        3 -> intArrayOf(0xff68462e.toInt(), 0xffe5bf80.toInt())
+                        else -> intArrayOf(0xff3b355f.toInt(), 0xffdfa9bc.toInt())
+                    }
                     val paint = android.graphics.Paint().apply {
                         shader = android.graphics.LinearGradient(0f, 0f, width.toFloat(), height.toFloat(), colors, null,
                             android.graphics.Shader.TileMode.CLAMP)
@@ -1174,6 +1182,17 @@ class HomeScreenTest {
                     photo.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it)) }
                 } finally { bitmap.recycle() }
             }
+            val cityCatalog = File(root, "ambient/catalog.json")
+            created += cityCatalog
+            val cityBytes = cityPhoto.readBytes()
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(cityBytes)
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            cityCatalog.writeText(org.json.JSONObject().put("version", 1).put("entries",
+                org.json.JSONArray().put(org.json.JSONObject()
+                    .put("id", "lumen-fixture-city").put("title", "Synthetic city study")
+                    .put("category", "cities").put("creator", "Fixture studio")
+                    .put("credit", "Synthetic emulator catalog fixture")
+                    .put("bytes", cityBytes.size).put("sha256", digest))).toString())
             val credit = File(root, "wallpapers/alpine.credit.txt")
             if (!credit.exists()) {
                 created += credit
@@ -1196,11 +1215,11 @@ class HomeScreenTest {
             tile("Ambient gallery").assertIsFocused()
             key(Key.DirectionCenter)
             awaitDialogFocus("All")
-            ui.onNodeWithText("3 installed photos").assertIsDisplayed()
+            ui.onNodeWithText("5 installed photos").assertIsDisplayed()
             if (credit in created) {
                 val output = File(root, "lumen-native-review").apply { mkdirs() }
                 ui.waitUntil(timeoutMillis = 5_000) {
-                    listOf("all", "landscapes", "fine-art").all { id ->
+                    listOf("all", "landscapes", "wildlife", "cities", "fine-art").all { id ->
                         ui.onAllNodes(hasTestTag("ambient-preview:$id"), useUnmergedTree = true)
                             .fetchSemanticsNodes().isNotEmpty()
                     }
@@ -1335,9 +1354,14 @@ class HomeScreenTest {
             awaitDialogFocus("Framing: Original aspect")
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
             awaitDialogFocus("Cities")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitPhoto("Synthetic city study")
+            ui.onNodeWithText("Synthetic emulator catalog fixture").assertIsDisplayed()
+            back()
+            awaitDialogFocus("Cities")
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
             awaitDialogFocus("Fine Art")
-            ui.onNodeWithText("1 installed photo").assertIsDisplayed()
+            ui.onAllNodesWithText("1 installed photo").assertCountEquals(3)
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
             awaitPhoto("Water Lilies")
             ui.onNodeWithText("Claude Monet").assertIsDisplayed()
