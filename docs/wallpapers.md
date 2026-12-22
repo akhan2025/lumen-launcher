@@ -65,3 +65,95 @@ to Lumen's app-specific directory; for each imported photo it removes any
 previous sidecar if the replacement contains none. Credit strings remain
 local, are never interpreted as links or uploaded, and are optional. Keep
 the full provenance/license records with your private pack.
+
+## Expanded ambient-only catalog
+
+Keep the optional large library separate from the fixed Home wallpaper IDs:
+
+```text
+local-wallpapers/ambient/
+  catalog.json
+  provenance.json       # private source/license records, never transferred
+  my-landscape.jpg
+  thumbs/
+    my-landscape.jpg    # optional
+```
+
+The entire `local-wallpapers/` tree is ignored by Git. Expanded entries appear
+only in the Ambient library; existing Home wallpapers, scene selection, and
+Home rotation remain unchanged. The catalog has up to 512 ordered entries.
+Missing, invalid or unsupported entries do not prevent the legacy library
+from working. Duplicate manifest IDs are omitted rather than assigning
+ambiguous credits. The app accepts only fixed local JPEG filenames derived
+from safe, stable IDs, not arbitrary paths or remote URLs.
+
+Create a UTF-8 `catalog.json` (maximum 256 KiB) with version 1:
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "my-landscape",
+      "title": "Forest at dawn",
+      "creator": "Photographer name",
+      "category": "landscapes",
+      "credit": "Credit and license",
+      "bytes": 123456,
+      "sha256": "REPLACE_WITH_LOWERCASE_64_CHARACTER_SHA256"
+    }
+  ]
+}
+```
+
+Replace placeholder byte count, digest and credit with accurate values for the
+actual local JPEG. IDs contain 1–64 lowercase ASCII letters, digits or hyphens
+(starting with a letter or digit); keep IDs stable for an artwork. Categories
+are `landscapes`, `wildlife`, `cities`, or `fine-art`. Titles are required;
+creator and credit are optional plain-text fields. Title/creator are limited
+to 120 UTF-16 units and credit to 160. JPEGs must be nonempty, under 3 MiB,
+and no more than 24 megapixels. Optional previews are JPEGs under 256 KiB and
+at most 320×320; to use one, include both `thumbnailBytes` and
+`thumbnailSha256` in its record. They must match the file in `thumbs/`.
+
+The library scans only bounded metadata and photo headers. For a selected
+artwork or representative thumbnail, it verifies the original's byte count
+and SHA-256 against the manifest before decoding the verified bytes; this
+prevents showing stale or incorrectly attributed replacement photos. Missing
+or corrupted previews fall back to decoding the original at preview resolution.
+The preview is fitted into 320×180; full exhibit photos remain bounded at
+1920×1080. No full gallery image cache is retained.
+
+Keep a private `provenance.json` with a `photos` array, each record
+including its stable `id`, `sha256` of the final JPEG, `source_page`,
+`license`, `license_url` and ISO date `retrieved_on`. Record creator, original
+source, and any modifications as appropriate. Ensure the license permits your
+use; metadata matching cannot establish legal permission.
+
+Validate before transporting:
+
+```sh
+python3 scripts/validate-ambient-pack.py --pack local-wallpapers/ambient --require-provenance
+```
+
+The validator is offline, read-only, and independent of a TV or emulator.
+It verifies hashes, file boundaries, manifests, and JPEG headers; it does not
+decode pixels or assert legal rights. For emulator review, stage only the
+manifest and its referenced images in a disposable test instance's
+`<externalFilesDir>/ambient/`, not a real device directory. Never include
+private provenance, images or captures in repository commits.
+
+To deliberately import an already validated catalog to an **enrolled**,
+staged, smoke-tested TV following [Installation and recovery](installation.md),
+use the separate guarded importer with the existing explicit
+`LUMEN_ADB_SERIAL`, `LUMEN_EXPECTED_MODEL` and state directory:
+
+```sh
+python3 scripts/install-ambient-pack.py --pack local-wallpapers/ambient --state-dir /path/to/enrolled-state
+```
+
+It validates strict provenance on the host, copies only manifest-referenced
+catalog files, and publishes the catalog last. It never copies provenance or
+changes the system wallpaper. Reimports do not delete old unreferenced files;
+an interrupted transfer may leave staging files. Artwork whose digest no
+longer matches the installed manifest is skipped safely.
