@@ -778,6 +778,43 @@ class HomeScreenTest {
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
     }
 
+    @Test fun appGridRetainsSurvivingFocusAndRecoversWhenFocusedAppDisappears() {
+        val gamma = AppTile("c", "Gamma", "c/.Main")
+        val delta = AppTile("d", "Delta", "d/.Main")
+        state.value = state.value.copy(apps = listOf(alpha, beta, gamma, delta),
+            prefs = state.value.prefs.copy(favorites = listOf(alpha.id)))
+        start()
+        key(Key.DirectionRight)
+        tile("All apps").assertIsFocused()
+        key(Key.DirectionCenter)
+        awaitDialogFocus("Alpha")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+        awaitDialogFocus("Beta")
+
+        // Removing the grid's initial app must not reset focus to the refreshed
+        // first app or header when the viewer has already navigated elsewhere.
+        ui.runOnIdle { state.value = state.value.copy(apps = listOf(beta, gamma, delta)) }
+        awaitDialogFocus("Beta")
+        ui.runOnIdle { state.value = state.value.copy(apps = listOf(alpha, beta, gamma, delta)) }
+        awaitDialogFocus("Beta")
+
+        // Remove the focused noninitial cell. A valid remaining cell (or the
+        // header, if native focus chooses it) must become focused.
+        ui.runOnIdle { state.value = state.value.copy(apps = listOf(alpha, gamma, delta)) }
+        ui.waitUntil(5_000) {
+            ui.onAllNodes((hasContentDescription("Alpha") or hasContentDescription("Gamma") or
+                hasContentDescription("Delta") or hasContentDescription("Collections")) and
+                isFocused() and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.runOnIdle { state.value = state.value.copy(apps = emptyList()) }
+        ui.waitUntil(5_000) {
+            ui.onAllNodes((hasContentDescription("Collections") or hasContentDescription("Close")) and
+                isFocused() and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty()
+        }
+        back()
+        tile("All apps").assertIsFocused()
+    }
+
     @Test fun remoteCreatesCollectionAddsMembersReordersAndReturnsToInvokingTile() {
         start()
         openCollectionsViaAllApps()

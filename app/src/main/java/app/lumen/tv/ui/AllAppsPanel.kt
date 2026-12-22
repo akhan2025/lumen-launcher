@@ -7,7 +7,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -31,6 +31,12 @@ import app.lumen.tv.HomeActions
 import app.lumen.tv.data.Artwork
 import app.lumen.tv.domain.AppTile
 import java.util.Locale
+
+private sealed interface GridFocus {
+    data class App(val id: String) : GridFocus
+    object Header : GridFocus
+    object Close : GridFocus
+}
 
 /**
  * The app catalogue is deliberately independent of the Home rail: choosing a
@@ -60,15 +66,36 @@ internal fun AllAppsPanel(
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val panelWidth = (maxWidth * .88f).coerceAtMost(1020.dp)
             val columns = if (panelWidth >= 900.dp) 5 else 4
-            val targetIndex = remember(ordered, initialAppId) {
-                ordered.indexOfFirst { it.id == initialAppId }.coerceAtLeast(0)
+            val initialIndex = ordered.indexOfFirst { it.id == initialAppId }.coerceAtLeast(0)
+            val hasHeader = onHeaderAction != null && headerActionLabel != null
+            val initialTarget = if (initialHeaderFocus && hasHeader) GridFocus.Header
+                else ordered.getOrNull(initialIndex)?.let { GridFocus.App(it.id) } ?: GridFocus.Close
+            val grid = rememberLazyGridState(initialFirstVisibleItemIndex = initialIndex / columns * columns)
+            // Lazy cells keep their own requester for their keyed lifetime. A
+            // catalogue refresh can remove another cell without rebuilding the
+            // focus modifier on the currently focused app.
+            val cellRequesters = remember { mutableMapOf<String, FocusRequester>() }
+            val headerRequester = remember { FocusRequester() }
+            val closeRequester = remember { FocusRequester() }
+            var lastFocus by remember { mutableStateOf<GridFocus?>(null) }
+            var lastAppIndex by remember { mutableIntStateOf(initialIndex) }
+            var initialFocusComplete by remember { mutableStateOf(false) }
+            val ids = remember(ordered) { ordered.map { it.id } }
+            fun valid(focus: GridFocus?) = when (focus) {
+                is GridFocus.App -> focus.id in ids
+                GridFocus.Header -> hasHeader
+                GridFocus.Close -> ordered.isEmpty()
+                null -> false
             }
-            val targetId = ordered.getOrNull(targetIndex)?.id
-            val requester = remember(targetId, initialHeaderFocus) { FocusRequester() }
-            val focusHeader = initialHeaderFocus && onHeaderAction != null && headerActionLabel != null
-            val grid = rememberLazyGridState(initialFirstVisibleItemIndex = targetIndex / columns * columns)
-            var currentAppId by remember { mutableStateOf<String?>(null) }
-            var initialFocusComplete by remember(targetId, initialHeaderFocus) { mutableStateOf(false) }
+            val fallback = ordered.getOrNull(lastAppIndex.coerceIn(0, ordered.lastIndex.coerceAtLeast(0)))
+                ?.let { GridFocus.App(it.id) } ?: if (hasHeader) GridFocus.Header else GridFocus.Close
+            val recovery = if (!initialFocusComplete) initialTarget
+                else if (!valid(lastFocus)) fallback else null
+            fun recordFocus(focus: GridFocus, index: Int? = null) {
+                lastFocus = focus
+                if (index != null) lastAppIndex = index
+                if (focus == recovery) initialFocusComplete = true
+            }
             val windowFocused = LocalWindowInfo.current.isWindowFocused
             val shape = RoundedCornerShape(20.dp)
 
@@ -95,9 +122,9 @@ internal fun AllAppsPanel(
                     if (onHeaderAction != null && headerActionLabel != null) {
                         Spacer(Modifier.width(12.dp))
                         FocusTile(headerActionLabel, Modifier.width(132.dp).height(42.dp)
-                            .then(if (focusHeader) Modifier.focusRequester(requester) else Modifier),
+                            .focusRequester(headerRequester),
                             onClick = onHeaderAction,
-                            onFocus = { if (focusHeader) initialFocusComplete = true }, radius = 9.dp) {
+                            onFocus = { recordFocus(GridFocus.Header) }, radius = 9.dp) {
                             Text(headerActionLabel, Modifier.align(Alignment.Center), color = Color.White, fontSize = 15.sp)
                         }
                     } else if (ordered.isNotEmpty()) {
@@ -110,8 +137,8 @@ internal fun AllAppsPanel(
                     Text(emptyMessage, color = Muted,
                         style = MaterialTheme.typography.titleMedium, fontSize = 16.sp)
                     Spacer(Modifier.height(12.dp))
-                    FocusTile("Close", Modifier.width(128.dp).height(44.dp).then(if (!focusHeader) Modifier.focusRequester(requester) else Modifier),
-                        onClick = onClose, onFocus = { if (!focusHeader) initialFocusComplete = true }, radius = 9.dp) {
+                    FocusTile("Close", Modifier.width(128.dp).height(44.dp).focusRequester(closeRequester),
+                        onClick = onClose, onFocus = { recordFocus(GridFocus.Close) }, radius = 9.dp) {
                         Text("Close", Modifier.align(Alignment.Center), color = Color.White, fontSize = 16.sp)
                     }
                 } else {
@@ -122,17 +149,24 @@ internal fun AllAppsPanel(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(ordered, key = { it.id }) { app ->
+                        itemsIndexed(ordered, key = { _, app -> app.id }) { index, app ->
+                            val cellRequester = remember { FocusRequester() }
+                            DisposableEffect(app.id, cellRequester) {
+                                cellRequesters[app.id] = cellRequester
+                                onDispose {
+                                    if (cellRequesters[app.id] === cellRequester) cellRequesters.remove(app.id)
+                                }
+                            }
                             var artwork by remember(app, actions) { mutableStateOf<Artwork?>(null) }
                             LaunchedEffect(app, actions) { artwork = actions.appArtwork(app) }
                             val favorite = app.id in favoriteIds
                             val tileModifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                                .then(if (!focusHeader && app.id == targetId) Modifier.focusRequester(requester) else Modifier)
+                                .focusRequester(cellRequester)
                                 .then(if (favorite) Modifier.semantics { stateDescription = "Favorite" } else Modifier)
                             Column {
                                 FocusTile(app.label, tileModifier,
                                     onClick = { onLaunch(app) }, onLongClick = { onAppMenu(app) },
-                                    onFocus = { currentAppId = app.id },
+                                    onFocus = { recordFocus(GridFocus.App(app.id), index) },
                                     accent = artwork?.focusAccentArgb?.let { Color(it) }) {
                                     AppTileArt(artwork, app.label, showLabel = false)
                                     if (favorite) {
@@ -153,22 +187,30 @@ internal fun AllAppsPanel(
                 }
             }
 
-            LaunchedEffect(targetId, windowFocused, focusHeader) {
-                if (!windowFocused || initialFocusComplete) return@LaunchedEffect
-                if (!focusHeader && targetId != null && grid.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
-                    grid.scrollToItem(targetIndex)
+            LaunchedEffect(recovery, windowFocused, ids) {
+                if (!windowFocused || recovery == null) return@LaunchedEffect
+                if (recovery is GridFocus.App) {
+                    val index = ids.indexOf(recovery.id)
+                    if (index < 0) return@LaunchedEffect
+                    if (grid.layoutInfo.visibleItemsInfo.none { it.key == recovery.id }) grid.scrollToItem(index)
                 }
-                // Lazy item nodes and the dialog window can attach on different
-                // frames. Retry briefly without interfering with D-pad movement.
-                repeat(4) {
+                // The request is only for the initial target or a removed
+                // focused cell. If native focus already found a valid survivor,
+                // leave it alone, even when the initial app/list changed.
+                repeat(5) {
                     withFrameNanos { }
-                    if (initialFocusComplete) return@LaunchedEffect
+                    if (initialFocusComplete && valid(lastFocus)) return@LaunchedEffect
+                    val requester = when (recovery) {
+                        is GridFocus.App -> cellRequesters[recovery.id]
+                        GridFocus.Header -> headerRequester
+                        GridFocus.Close -> closeRequester
+                    } ?: return@repeat
                     try {
                         requester.requestFocus()
                     } catch (_: IllegalStateException) {
-                        // Target node has not attached yet.
+                        // Lazy item or dialog window has not attached yet.
                     }
-                    if (!focusHeader && targetId != null && currentAppId == targetId) {
+                    if (lastFocus == recovery) {
                         initialFocusComplete = true
                         return@LaunchedEffect
                     }
