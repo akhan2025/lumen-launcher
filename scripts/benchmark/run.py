@@ -54,6 +54,7 @@ class Bench:
             raise ValueError("Refusing non-emulator serial")
         self.serial = serial
         self.avd = avd
+        self.untimed_launch_retries = 0
         if avd not in self.adb("emu", "avd", "name").splitlines():
             raise RuntimeError("Unexpected emulator name")
         if not any(self.shell("getprop", prop).strip() == "1" for prop in ("ro.kernel.qemu", "ro.boot.qemu")):
@@ -76,12 +77,25 @@ class Bench:
         return compilation.strip()
 
     def launch(self, component, preset=None):
-        self.shell("am", "force-stop", PKG)
-        time.sleep(.35)
         args = ["am", "start", "-W", "-n", component]
         if preset:
             args += ["--es", "preset", preset]
-        return parse_start(self.shell(*args))
+        for attempt in range(3):
+            self.shell("am", "force-stop", PKG)
+            time.sleep(.6)
+            output = self.shell(*args)
+            try:
+                return parse_start(output)
+            except ValueError:
+                # Android may acknowledge an Activity launch without reporting
+                # launch timing. Never count it as zero or a successful sample.
+                if (attempt == 2 or "Status: ok" not in output
+                        or "LaunchState: UNKNOWN" not in output or "TotalTime:" in output):
+                    raise
+                self.untimed_launch_retries += 1
+                print(f"  untimed Activity launch; retrying ({attempt + 1}/2)", flush=True)
+                time.sleep(1)
+        raise AssertionError("Unreachable")
 
     def cold(self, component, preset=None):
         self.launch(component, preset)  # warm filesystem / seed fixture before samples
@@ -101,8 +115,19 @@ class Bench:
         self.shell("uiautomator", "dump", path, timeout=30)
         root = ET.fromstring(self.shell("cat", path))
         labels = [n.get("content-desc") or n.get("text") or "" for n in root.iter("node")]
-        focus = [n.get("content-desc") or n.get("text") or "" for n in root.iter("node")
-                 if n.get("focused") == "true"]
+        parents = {child: parent for parent in root.iter() for child in parent}
+        focus = []
+        for node in root.iter("node"):
+            if node.get("focused") != "true":
+                continue
+            current = node
+            label = ""
+            while current is not None:
+                label = current.get("content-desc") or current.get("text") or ""
+                if label:
+                    break
+                current = parents.get(current)
+            focus.append(label)
         return {"app_visible": any("Bench App" in l for l in labels),
                 "program_visible": any("Bench Program" in l for l in labels), "focus": focus}
 
@@ -173,6 +198,7 @@ def main():
               "versions": {}}
     a.output.parent.mkdir(parents=True, exist_ok=True)
     def save():
+        report["untimed_launch_retries"] = b.untimed_launch_retries
         a.output.write_text(json.dumps(report, indent=2) + "\n")
     for name, apk, presets in (("baseline", a.baseline, ["legacy"]),
                                ("candidate", a.candidate, ["gallery", "cinema", "essential"])):
@@ -189,6 +215,9 @@ def main():
                 print(f"  {kind}", flush=True)
                 metrics[kind] = b.workload(preset, kind)
                 save()
+            metrics["median_navigation_pss_mib"] = round(statistics.median(
+                s["pss_kib_after"] for kind in ("horizontal", "vertical")
+                for s in metrics[kind]["samples"])/1024, 2)
             metrics["median_workload_pss_mib"] = round(statistics.median(
                 s["pss_kib_after"] for kind in ("horizontal", "vertical", "wallpaper")
                 for s in metrics[kind]["samples"])/1024, 2)
