@@ -167,9 +167,20 @@ internal fun CollectionsPanel(
                 }
                 ModalPanel("Home shelf order",
                     "${collection.name} · Position ${index + 1} of ${enabledShelves.size}. $boundary",
-                    moveOptions(index, enabledShelves.lastIndex) { direction ->
-                        actions.editCollection(CollectionEdit.MoveShelf(collection.id, direction))
-                    } + backOption, ::back)
+                    // Keep both control identities attached when reaching a boundary.
+                    // Removing the focused move from a live LazyColumn can let
+                    // native focus jump to Back instead of the other direction.
+                    listOf(
+                        PanelOption("earlier", "Move earlier",
+                            secondaryLabel = if (index == 0) "Already first" else "Move up one shelf") {
+                            if (index > 0) actions.editCollection(CollectionEdit.MoveShelf(collection.id, ReorderDirection.Earlier))
+                        },
+                        PanelOption("later", "Move later",
+                            secondaryLabel = if (index == enabledShelves.lastIndex) "Already last" else "Move down one shelf") {
+                            if (index < enabledShelves.lastIndex) actions.editCollection(CollectionEdit.MoveShelf(collection.id, ReorderDirection.Later))
+                        },
+                        backOption,
+                    ), ::back)
             }
         }
         is CollectionScreen.Members -> {

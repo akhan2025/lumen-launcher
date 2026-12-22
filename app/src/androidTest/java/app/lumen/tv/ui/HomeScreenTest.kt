@@ -1023,8 +1023,23 @@ class HomeScreenTest {
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
         awaitDialogFocus("Move earlier")
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.runOnIdle { assertEquals(listOf("music", "film"), state.value.prefs.collections.map { it.id }) }
+        // The same focused control remains present after reaching the boundary.
+        // An additional OK is a no-op, while Down reaches the reverse action.
+        awaitDialogFocus("Move earlier")
+        ui.onNode(hasText("Already first") and hasAnyAncestor(isDialog()), useUnmergedTree = true).assertIsDisplayed()
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.runOnIdle { assertEquals(listOf("music", "film"), state.value.prefs.collections.map { it.id }) }
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
         awaitDialogFocus("Move later")
-        assertEquals(listOf("music", "film"), state.value.prefs.collections.map { it.id })
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.runOnIdle { assertEquals(listOf("film", "music"), state.value.prefs.collections.map { it.id }) }
+        awaitDialogFocus("Move later")
+        ui.onNode(hasText("Already last") and hasAnyAncestor(isDialog()), useUnmergedTree = true).assertIsDisplayed()
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+        awaitDialogFocus("Move earlier")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.runOnIdle { assertEquals(listOf("music", "film"), state.value.prefs.collections.map { it.id }) }
         back(); back(); back(); back()
         awaitDialogFocus("Collections")
         back()

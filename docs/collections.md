@@ -14,7 +14,7 @@ All app groups and orders are saved locally alongside existing launcher preferen
 
 Open a collection → **Manage** → **Show on Home** to add its shelf below Favorites and any Watch Next row in every layout. Existing and new collections start library-only. Up to four collections can be enabled at once; each shelf previews the first twelve visible apps in membership order and has an **Open collection** tile for the complete grid. Collections with no currently visible apps do not occupy a row. Hide a shelf via **Hide from Home**; the collection remains in the library.
 
-For enabled collections, **Home shelf order** → **Move earlier** or **Move later** changes the shelf's position across all layouts without changing app membership or order. The position and available moves are shown. Holding OK on a Home shelf app offers contextual membership controls. Each shelf remembers its own D-pad position independently, even if an app also appears in Favorites or another shelf. **Open collection** returns to its invoking tile on Back; the collection's Manage page offers **All collections**.
+For enabled collections, **Home shelf order** → **Move earlier** or **Move later** changes the shelf's position across all layouts without changing app membership or order. The position and available moves are shown. Move controls stay in the same place at the first or last shelf, with boundary feedback; OK at a boundary is a no-op. Holding OK on a Home shelf app offers contextual membership controls. Each shelf remembers its own D-pad position independently, even if an app also appears in Favorites or another shelf. **Open collection** returns to its invoking tile on Back; the collection's Manage page offers **All collections**.
 
 ## Validation
 
