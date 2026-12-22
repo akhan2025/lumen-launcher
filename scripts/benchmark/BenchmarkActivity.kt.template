@@ -67,6 +67,7 @@ class BenchmarkActivity : ComponentActivity() {
         override fun launchApp(tile: AppTile) = Unit
         override fun launchProgram(item: WatchNextItem) = Unit
         override fun launchHdmi(input: HdmiInput) = Unit
+        // DEVICE_SETTINGS_ACTION
         override fun pin(id: String) = Unit
         override fun unpin(id: String) = Unit
         override fun hide(id: String) = Unit

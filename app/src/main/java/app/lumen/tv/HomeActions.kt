@@ -1,6 +1,7 @@
 package app.lumen.tv
 
 import app.lumen.tv.data.Artwork
+import app.lumen.tv.domain.DeviceControl
 import app.lumen.tv.domain.AppTile
 import app.lumen.tv.domain.HdmiInput
 import app.lumen.tv.domain.HomePreset
@@ -11,7 +12,7 @@ import app.lumen.tv.domain.WallpaperChoice
 import app.lumen.tv.domain.WallpaperRotation
 import kotlinx.coroutines.flow.Flow
 
-enum class LaunchKind { App, Program, Hdmi }
+enum class LaunchKind { App, Program, Hdmi, DeviceSettings }
 
 sealed class HomeEvent {
     data class LaunchResult(val kind: LaunchKind, val successful: Boolean) : HomeEvent()
@@ -24,6 +25,7 @@ interface HomeActions {
     fun launchApp(tile: AppTile)
     fun launchProgram(item: WatchNextItem)
     fun launchHdmi(input: HdmiInput)
+    fun openDeviceSettings(control: DeviceControl)
 
     fun pin(id: String)
     fun unpin(id: String)

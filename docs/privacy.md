@@ -23,3 +23,14 @@ Favorites, pinned/hidden apps, wallpaper selection, wallpaper rotation and the a
 ## Home redirect
 
 This is optional, only for a known Google TV Home component, and is unnecessary for normal app launch. The accessibility configuration subscribes to window-state changes from Google's launcher package, with window content retrieval disabled. A package/class allowlist and debounce restrict when it launches Lumen. It does not read arbitrary screen content, capture remote/key events, retain event contents or collect activity from other apps. The underlying Android accessibility framework provides the event delivery, so only enable this service on a trusted build after understanding its scope.
+
+
+## Device controls and information
+
+Device controls use explicit, system-only activities chosen from a small list
+of public Android Settings actions. No settings are changed programmatically.
+The information screen reads Android API level, the current display mode and
+the app heap class/low-RAM flag only while opened. These fields are not
+persisted or sent anywhere; no new permission, device serial, IP address,
+notification listener, or network control is required. OEM availability
+varies; if a specific page cannot be opened, use the system settings entry.

@@ -14,6 +14,15 @@ import org.junit.Test
 class ModalPanelTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    private fun awaitInitialDialogFocus(label: String) {
+        // Compose can be idle before the separate native Dialog window gains
+        // focus. ModalPanel requests the selected tile only after that handoff.
+        ui.waitUntil(timeoutMillis = 5_000L) {
+            ui.onAllNodes(hasContentDescription(label) and isFocused())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     @Test fun selectedOptionGetsInitialFocusAndStableIdentitySurvivesRefresh() {
         val options = mutableStateOf(
             listOf(
@@ -24,6 +33,7 @@ class ModalPanelTest {
             ),
         )
         ui.setContent { LumenTheme { ModalPanel("Layout", null, options.value, {}) } }
+        awaitInitialDialogFocus("Cinema")
         ui.onNodeWithContentDescription("Cinema").assertIsFocused().assertIsSelected()
         ui.onNodeWithContentDescription("Cinema").performKeyInput { pressKey(Key.DirectionDown) }
         ui.onNodeWithContentDescription("Essential").assertIsFocused()
@@ -45,6 +55,7 @@ class ModalPanelTest {
         }
         var closed = false
         ui.setContent { LumenTheme { ModalPanel("Long menu", null, options, { closed = true }) } }
+        awaitInitialDialogFocus("Option 15")
         ui.onNodeWithContentDescription("Option 15").assertIsFocused().assertIsDisplayed()
         ui.onNodeWithContentDescription("Option 15").performKeyInput { pressKey(Key.DirectionDown) }
         ui.onNodeWithContentDescription("Option 16").assertIsFocused().assertIsDisplayed()

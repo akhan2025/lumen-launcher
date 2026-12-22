@@ -9,7 +9,7 @@ A native, D-pad-first launcher for Android TV and Google TV. Built in Kotlin wit
 - Favorites, all apps, usage-aware ordering and reversible app hiding.
 - Three selectable Home layouts that use the same local data, preferences and remote controls.
 - Up Next from the system Watch Next provider, with progress, time remaining and details where published. Press OK to resume; hold OK for details.
-- HDMI shortcuts, TV settings, and persistent clock.
+- HDMI shortcuts, system settings shortcuts, local device information, and a persistent clock.
 - An editorial wallpaper masthead, browsable local Scenes, and optional idle rotation.
 - Optional narrow Home redirect for the tested Sony firmware where selecting a native replacement Home is not sufficient.
 
@@ -66,6 +66,10 @@ No personal photographs, paintings, third-party posters, or downloaded wallpaper
 ## Privacy and permissions
 
 App discovery, usage ordering, Watch Next access, preferences and wallpapers are handled on the TV. Optional artwork requests use provider-published references; no title-search API or telemetry service is involved. See [Privacy and permissions](docs/privacy.md), including details of the optional Sony-specific accessibility service.
+
+## Platform exploration
+
+See [Platform exploration](docs/platform-exploration.md) for supported integrations, experimental feature priorities and the boundaries around firmware work.
 
 ## Testing and contributions
 

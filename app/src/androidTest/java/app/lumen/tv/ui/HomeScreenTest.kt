@@ -40,6 +40,7 @@ class HomeScreenTest {
         override fun launchApp(tile: AppTile) { calls += tile.id }
         override fun launchProgram(item: WatchNextItem) { calls += item.title }
         override fun launchHdmi(input: HdmiInput) { calls += input.id }
+        override fun openDeviceSettings(control: DeviceControl) { calls += "device:" + control.name }
         override fun pin(id: String) { calls += "pin" }
         override fun unpin(id: String) { calls += "unpin" }
         override fun hide(id: String) {
@@ -86,6 +87,10 @@ class HomeScreenTest {
     }
     private fun start() = ui.setContent { LumenTheme { HomeScreen(state.value, actions, reset.intValue) } }
     private fun key(key: Key) = ui.onRoot().performKeyInput { pressKey(key) }
+    private fun dialogKey(code: Int) {
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(code)
+        ui.waitForIdle()
+    }
     private fun back() {
         // Deliver Android's Back key to the active window (which may be a Dialog),
         // not merely to the underlying activity's dispatcher or Compose node.
@@ -336,6 +341,50 @@ class HomeScreenTest {
         } finally {
             if (created) photo.delete()
         }
+    }
+
+    private fun openDeviceControls() {
+        start()
+        key(Key.DirectionUp)
+        key(Key.DirectionUp)
+        tile("Settings").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.waitUntil(timeoutMillis = 5_000) {
+            ui.onAllNodes(hasContentDescription("Home layout: Gallery") and isFocused())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        repeat(6) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+        tile("Device controls").assertIsFocused()
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.waitUntil(timeoutMillis = 5_000) {
+            ui.onAllNodes(hasContentDescription("System settings") and isFocused())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test fun deviceControlsDispatchesOnlySelectedShortcutAndRestoresFocus() {
+        openDeviceControls()
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        tile("Network").assertIsFocused()
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        tile("Settings").assertIsFocused()
+        ui.runOnIdle { assertEquals(listOf("device:Network"), calls) }
+    }
+
+    @Test fun deviceInformationIsReadOnlyAndBackReturnsThroughSettings() {
+        openDeviceControls()
+        repeat(7) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+        tile("Device information").assertIsFocused()
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Android API", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("App heap class", substring = true).assertIsDisplayed()
+        back()
+        ui.onNodeWithText("Device controls").assertIsDisplayed()
+        back()
+        ui.onNodeWithText("Home layout: Gallery").assertIsDisplayed()
+        back()
+        tile("Settings").assertIsFocused()
+        ui.runOnIdle { assertEquals(emptyList<String>(), calls) }
     }
 
     @Test fun onlineArtworkCanBeEnabledFromSettings() {

@@ -40,7 +40,13 @@ internal data class PanelOption(
 }
 
 @Composable
-internal fun ModalPanel(title: String, detail: String?, options: List<PanelOption>, close: () -> Unit) {
+internal fun ModalPanel(
+    title: String,
+    detail: String?,
+    options: List<PanelOption>,
+    close: () -> Unit,
+    detailMaxLines: Int? = null,
+) {
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             // The dialog's window already excludes system insets. Bound the
@@ -92,7 +98,7 @@ internal fun ModalPanel(title: String, detail: String?, options: List<PanelOptio
                     if (!detail.isNullOrBlank()) {
                         Text(detail, Modifier.padding(top = 6.dp), color = Muted,
                             style = MaterialTheme.typography.titleMedium, fontSize = 15.sp,
-                            lineHeight = 20.sp, maxLines = if (compact) 2 else 3,
+                            lineHeight = 20.sp, maxLines = detailMaxLines ?: if (compact) 2 else 3,
                             overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(10.dp))

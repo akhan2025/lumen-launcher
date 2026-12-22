@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lumen.tv.data.ArtworkLoader
 import app.lumen.tv.data.LaunchActions
+import app.lumen.tv.domain.DeviceControl
 import app.lumen.tv.domain.AppTile
 import app.lumen.tv.domain.HdmiInput
 import app.lumen.tv.domain.HomePreset
@@ -35,6 +36,8 @@ class MainActivity : ComponentActivity() {
             override fun launchProgram(item: WatchNextItem) =
                 model.reportLaunch(LaunchKind.Program, launches.launchProgram(item))
             override fun launchHdmi(input: HdmiInput) = model.reportLaunch(LaunchKind.Hdmi, launches.launchHdmi(input))
+            override fun openDeviceSettings(control: DeviceControl) =
+                model.reportLaunch(LaunchKind.DeviceSettings, launches.openDeviceSettings(control))
             override fun pin(id: String) = model.changePreference(HomePreference.Pin(id))
             override fun unpin(id: String) = model.changePreference(HomePreference.Unpin(id))
             override fun hide(id: String) = model.changePreference(HomePreference.Hide(id))
