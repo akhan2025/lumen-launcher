@@ -13,6 +13,8 @@ import app.lumen.tv.data.UsageResult
 import app.lumen.tv.data.UsageSource
 import app.lumen.tv.data.WatchNextSource
 import app.lumen.tv.domain.AppTile
+import app.lumen.tv.domain.CollectionEdit
+import app.lumen.tv.domain.ReorderDirection
 import app.lumen.tv.domain.HdmiInput
 import app.lumen.tv.domain.HomePreset
 import app.lumen.tv.domain.HomeUiState
@@ -54,6 +56,8 @@ internal sealed class HomePreference {
     data class Preset(val preset: HomePreset) : HomePreference()
     data class OnlineArtwork(val enabled: Boolean) : HomePreference()
     data class Favorite(val id: String, val favorite: Boolean, val fallbackIds: List<String>) : HomePreference()
+    data class MoveFavorite(val id: String, val direction: ReorderDirection, val fallbackIds: List<String>) : HomePreference()
+    data class EditCollection(val edit: CollectionEdit, val availableIds: Set<String>) : HomePreference()
     object ResetFavorites : HomePreference()
     object ResetPins : HomePreference()
 }
@@ -98,6 +102,7 @@ internal class HomeViewModel(
                         pinned = value.pinned.toList(),
                         hidden = value.hidden.toSet(),
                         favorites = value.favorites?.toList(),
+                        collections = value.collections.map { it.copy(appIds = it.appIds.toList()) },
                     )
                     preferencesRead = true
                     updateRail()
@@ -152,6 +157,17 @@ internal class HomeViewModel(
         if (current.apps.none { it.id == id }) return
         val fallbackIds = favoriteApps(current).map { it.id }
         changePreference(HomePreference.Favorite(id, favorite, fallbackIds))
+    }
+
+    fun moveFavorite(id: String, direction: ReorderDirection) {
+        val visible = favoriteApps(state.value).map { it.id }
+        if (id !in visible) return
+        changePreference(HomePreference.MoveFavorite(id, direction, visible))
+    }
+
+    fun editCollection(edit: CollectionEdit) {
+        val available = state.value.apps.mapTo(HashSet()) { it.id }
+        changePreference(HomePreference.EditCollection(edit, available))
     }
 
     fun reportLaunch(kind: LaunchKind, successful: Boolean) {
@@ -215,6 +231,8 @@ internal class HomeViewModel(
                                     is HomePreference.OnlineArtwork -> preferences.setOnlineArtwork(change.enabled)
                                     HomePreference.ResetPins -> preferences.resetPins()
                                     is HomePreference.Favorite -> preferences.setFavorite(change.id, change.favorite, change.fallbackIds)
+                                    is HomePreference.MoveFavorite -> preferences.moveFavorite(change.id, change.direction, change.fallbackIds)
+                                    is HomePreference.EditCollection -> preferences.editCollection(change.edit, change.availableIds)
                                     HomePreference.ResetFavorites -> preferences.resetFavorites()
                                 }
                             },

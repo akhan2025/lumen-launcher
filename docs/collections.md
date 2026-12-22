@@ -1,0 +1,17 @@
+# Personal app collections
+
+From any Home layout, open **All apps** and press Up from the first app row to reach **Collections**. You can also find **App collections** in Settings.
+
+- Choose **New collection**, then name it using the on-screen D-pad keyboard. Aa changes letter case; digits, spaces, hyphen, apostrophe and Backspace are provided. Choose Save to create it. Names are limited to 32 characters and duplicate names (ignoring case) are rejected.
+- Open a collection → **Manage** → **Choose apps**. Press OK to add or remove an installed, visible app. Then Back returns to management; Back again shows the launchable collection grid.
+- Hold OK on a collection app to **Move earlier**, **Move later**, or remove it from that collection. These changes do not alter the installed apps or your Favorites.
+- Manage also allows renaming and deleting a collection. Deletion asks for confirmation. The collection library supports up to 24 groups of up to 256 app references.
+- **Favorites order** in the Collections library allows manually ordering Favorites across all three Home layouts. The first actual move saves the automatic suggestions as an explicit ordered list. Reset favorites in Settings returns to usage-based suggestions.
+
+All app groups and orders are saved locally alongside existing launcher preferences. They are independent of the selected Home layout and require no new permissions or network access. Hidden and uninstalled apps are never shown in a collection's launch grid, but their references are retained so they reappear if the app becomes visible again. Manage → Remove unavailable apps permanently clears those references after confirmation. Missing, corrupt or legacy collection data does not prevent Home from loading.
+
+The collection library is a dedicated launcher browser, not a dynamically inserted custom row in each Home layout. This keeps Home's established remote navigation graph and layout geometry stable.
+
+## Validation
+
+Pure Kotlin tests cover limits, names, ordering, malformed data, deletion, missing app references and favorites. On Android, the codec tests exercise the platform JSON implementation; ViewModel tests cover persisted state across recreation and preset changes. Compose instrumental tests cover D-pad naming, collection membership, moving apps, favorites ordering and returning focus to the invoking Home tile. The native review also captures synthetic collection-library and app-grid frames. Run these on an authorized disposable Android TV emulator only.

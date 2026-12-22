@@ -46,9 +46,15 @@ internal fun AllAppsPanel(
     onLaunch: (AppTile) -> Unit,
     onClose: () -> Unit,
     initialAppId: String? = null,
+    title: String = "All apps",
+    preserveOrder: Boolean = false,
+    headerActionLabel: String? = null,
+    onHeaderAction: (() -> Unit)? = null,
+    initialHeaderFocus: Boolean = false,
+    emptyMessage: String = "No apps are visible. Restore hidden apps in Settings.",
 ) {
-    val ordered = remember(apps) {
-        apps.sortedWith(compareBy<AppTile> { it.label.lowercase(Locale.ROOT) }.thenBy { it.id })
+    val ordered = remember(apps, preserveOrder) {
+        if (preserveOrder) apps else apps.sortedWith(compareBy<AppTile> { it.label.lowercase(Locale.ROOT) }.thenBy { it.id })
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -58,10 +64,11 @@ internal fun AllAppsPanel(
                 ordered.indexOfFirst { it.id == initialAppId }.coerceAtLeast(0)
             }
             val targetId = ordered.getOrNull(targetIndex)?.id
-            val requester = remember(targetId) { FocusRequester() }
+            val requester = remember(targetId, initialHeaderFocus) { FocusRequester() }
+            val focusHeader = initialHeaderFocus && onHeaderAction != null && headerActionLabel != null
             val grid = rememberLazyGridState(initialFirstVisibleItemIndex = targetIndex / columns * columns)
             var currentAppId by remember { mutableStateOf<String?>(null) }
-            var initialFocusComplete by remember(targetId) { mutableStateOf(false) }
+            var initialFocusComplete by remember(targetId, initialHeaderFocus) { mutableStateOf(false) }
             val windowFocused = LocalWindowInfo.current.isWindowFocused
             val shape = RoundedCornerShape(20.dp)
 
@@ -82,22 +89,29 @@ internal fun AllAppsPanel(
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "All apps", color = Color.White, style = MaterialTheme.typography.headlineLarge,
-                        fontSize = 28.sp, lineHeight = 34.sp,
+                        title, modifier = Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.headlineLarge,
+                        fontSize = 28.sp, lineHeight = 34.sp, maxLines = 1,
                     )
-                    Spacer(Modifier.weight(1f))
-                    if (ordered.isNotEmpty()) {
+                    if (onHeaderAction != null && headerActionLabel != null) {
+                        Spacer(Modifier.width(12.dp))
+                        FocusTile(headerActionLabel, Modifier.width(132.dp).height(42.dp)
+                            .then(if (focusHeader) Modifier.focusRequester(requester) else Modifier),
+                            onClick = onHeaderAction,
+                            onFocus = { if (focusHeader) initialFocusComplete = true }, radius = 9.dp) {
+                            Text(headerActionLabel, Modifier.align(Alignment.Center), color = Color.White, fontSize = 15.sp)
+                        }
+                    } else if (ordered.isNotEmpty()) {
                         Text("Hold OK for app options", color = Muted,
                             style = MaterialTheme.typography.titleMedium, fontSize = 14.sp)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 if (ordered.isEmpty()) {
-                    Text("No apps are visible. Restore hidden apps in Settings.", color = Muted,
+                    Text(emptyMessage, color = Muted,
                         style = MaterialTheme.typography.titleMedium, fontSize = 16.sp)
                     Spacer(Modifier.height(12.dp))
-                    FocusTile("Close", Modifier.width(128.dp).height(44.dp).focusRequester(requester),
-                        onClick = onClose, onFocus = { initialFocusComplete = true }, radius = 9.dp) {
+                    FocusTile("Close", Modifier.width(128.dp).height(44.dp).then(if (!focusHeader) Modifier.focusRequester(requester) else Modifier),
+                        onClick = onClose, onFocus = { if (!focusHeader) initialFocusComplete = true }, radius = 9.dp) {
                         Text("Close", Modifier.align(Alignment.Center), color = Color.White, fontSize = 16.sp)
                     }
                 } else {
@@ -113,7 +127,7 @@ internal fun AllAppsPanel(
                             LaunchedEffect(app, actions) { artwork = actions.appArtwork(app) }
                             val favorite = app.id in favoriteIds
                             val tileModifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                                .then(if (app.id == targetId) Modifier.focusRequester(requester) else Modifier)
+                                .then(if (!focusHeader && app.id == targetId) Modifier.focusRequester(requester) else Modifier)
                                 .then(if (favorite) Modifier.semantics { stateDescription = "Favorite" } else Modifier)
                             Column {
                                 FocusTile(app.label, tileModifier,
@@ -139,9 +153,9 @@ internal fun AllAppsPanel(
                 }
             }
 
-            LaunchedEffect(targetId, windowFocused) {
+            LaunchedEffect(targetId, windowFocused, focusHeader) {
                 if (!windowFocused || initialFocusComplete) return@LaunchedEffect
-                if (targetId != null && grid.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
+                if (!focusHeader && targetId != null && grid.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
                     grid.scrollToItem(targetIndex)
                 }
                 // Lazy item nodes and the dialog window can attach on different
@@ -154,7 +168,7 @@ internal fun AllAppsPanel(
                     } catch (_: IllegalStateException) {
                         // Target node has not attached yet.
                     }
-                    if (targetId != null && currentAppId == targetId) {
+                    if (!focusHeader && targetId != null && currentAppId == targetId) {
                         initialFocusComplete = true
                         return@LaunchedEffect
                     }

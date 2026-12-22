@@ -2,6 +2,8 @@ package app.lumen.tv
 
 import app.lumen.tv.data.Artwork
 import app.lumen.tv.domain.DeviceControl
+import app.lumen.tv.domain.CollectionEdit
+import app.lumen.tv.domain.ReorderDirection
 import app.lumen.tv.domain.AppTile
 import app.lumen.tv.domain.HdmiInput
 import app.lumen.tv.domain.HomePreset
@@ -34,6 +36,8 @@ interface HomeActions {
     fun resetPins()
     fun setFavorite(id: String, favorite: Boolean)
     fun resetFavorites()
+    fun moveFavorite(id: String, direction: ReorderDirection)
+    fun editCollection(change: CollectionEdit)
     fun setWallpaper(choice: WallpaperChoice)
     fun setWallpaperRotation(rotation: WallpaperRotation)
     fun setOnlineArtwork(enabled: Boolean)

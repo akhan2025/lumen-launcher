@@ -56,6 +56,14 @@ class HomeScreenTest {
             val next = if (favorite) (chosen + id).distinct() else chosen.filterNot { it == id }
             state.value = old.copy(prefs = old.prefs.copy(favorites = next))
         }
+        override fun moveFavorite(id: String, direction: ReorderDirection) {
+            val old = state.value
+            state.value = old.copy(prefs = old.prefs.withMovedFavorite(id, direction, favoriteApps(old).map { it.id }))
+        }
+        override fun editCollection(change: CollectionEdit) {
+            val old = state.value
+            state.value = old.copy(prefs = old.prefs.withCollectionEdit(change, old.apps.mapTo(HashSet()) { it.id }))
+        }
         override fun resetFavorites() {
             calls += "reset-favorites"
             state.value = state.value.copy(prefs = state.value.prefs.copy(favorites = null))
@@ -751,6 +759,105 @@ class HomeScreenTest {
         ui.onNode(hasContentDescription("Resume") and hasAnyAncestor(isDialog())).performSemanticsAction(SemanticsActions.OnClick)
         tile("The Voyage").assertIsFocused()
         assertEquals(listOf("The Voyage"), calls)
+    }
+
+    private fun awaitDialogFocus(label: String) {
+        ui.waitUntil(5_000) {
+            ui.onAllNodes(hasContentDescription(label) and isFocused() and hasAnyAncestor(isDialog()))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun openCollectionsViaAllApps() {
+        repeat(favoriteApps(state.value).size) { key(Key.DirectionRight) }
+        tile("All apps").assertIsFocused()
+        key(Key.DirectionCenter)
+        awaitDialogFocus("Alpha")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+        awaitDialogFocus("Collections")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+    }
+
+    @Test fun remoteCreatesCollectionAddsMembersReordersAndReturnsToInvokingTile() {
+        start()
+        openCollectionsViaAllApps()
+        awaitDialogFocus("New collection")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("A")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithTag("collection-name-preview").assertTextEquals("A")
+        repeat(4) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+        awaitDialogFocus("Change letter case")
+        repeat(5) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT) }
+        awaitDialogFocus("Save")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("A")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Manage")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Choose apps")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Alpha")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        awaitDialogFocus("Beta")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf("a", "b"), state.value.prefs.collections.single().appIds)
+        back()
+        back()
+        awaitDialogFocus("Manage")
+        ui.onNode(hasContentDescription("Beta") and hasAnyAncestor(isDialog()))
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        awaitDialogFocus("Move earlier")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf("b", "a"), state.value.prefs.collections.single().appIds)
+        back()
+        awaitDialogFocus("Beta")
+        back()
+        back()
+        awaitDialogFocus("Collections")
+        back()
+        tile("All apps").assertIsFocused()
+    }
+
+    @Test fun remoteFavoritesOrderUpdatesHomeAndIsSharedAcrossPresets() {
+        start()
+        openCollectionsViaAllApps()
+        awaitDialogFocus("New collection")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        awaitDialogFocus("Favorites order")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Alpha")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Move later")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf("b", "a"), state.value.prefs.favorites)
+        back(); back(); back(); back()
+        tile("All apps").assertIsFocused()
+        ui.runOnIdle { state.value = state.value.copy(prefs = state.value.prefs.copy(homePreset = HomePreset.Essential)) }
+        tile("Beta").assertIsFocused()
+    }
+
+    @Test fun captureNativeCollectionsReview() {
+        state.value = state.value.copy(prefs = state.value.prefs.copy(collections = listOf(
+            AppCollection("demo-film", "Film night", listOf("a", "b")),
+            AppCollection("demo-weekend", "Weekend", listOf("b")),
+        )))
+        val output = File(requireNotNull(ui.activity.getExternalFilesDir(null)), "lumen-native-review")
+        output.mkdirs()
+        start()
+        openCollectionsViaAllApps()
+        awaitDialogFocus("Film night")
+        fun capture(name: String) {
+            val image = ui.onNode(isDialog()).captureToImage().asAndroidBitmap()
+            File(output, "$name.png").outputStream().use {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+        capture("collections-library")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Alpha")
+        capture("collections-app-grid")
     }
 
     /** Native review frames from the same deterministic, non-personal content.

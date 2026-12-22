@@ -9,6 +9,11 @@ import app.lumen.tv.data.withUnhiddenApp
 import app.lumen.tv.data.withWallpaper
 import app.lumen.tv.data.withWallpaperRotation
 import app.lumen.tv.domain.AppTile
+import app.lumen.tv.domain.AppCollection
+import app.lumen.tv.domain.CollectionEdit
+import app.lumen.tv.domain.ReorderDirection
+import app.lumen.tv.domain.withMovedFavorite
+import app.lumen.tv.domain.withCollectionEdit
 import app.lumen.tv.domain.HdmiInput
 import app.lumen.tv.domain.HomePreset
 import app.lumen.tv.domain.LaunchPreferences
@@ -238,6 +243,25 @@ class HomeViewModelTest {
         assertEquals(apps.take(5), favoriteApps(model.state.value))
     }
 
+    @Test
+    fun collectionAndFavoriteOrderSurviveRecreatingViewModelAndSwitchingPresets() = runTest {
+        val apps = (1..3).map { AppTile("app$it", "App $it", "app$it/.Main") }
+        val model = HomeViewModel(sources(apps = { apps }), backgroundScope)
+        model.refresh(); runCurrent()
+        model.editCollection(CollectionEdit.Create("group", "Movies")); runCurrent()
+        model.editCollection(CollectionEdit.Membership("group", apps[2].id, true)); runCurrent()
+        model.editCollection(CollectionEdit.Membership("group", apps[0].id, true)); runCurrent()
+        model.moveFavorite(apps[0].id, ReorderDirection.Later); runCurrent()
+        model.changePreference(HomePreference.Preset(HomePreset.Essential)); runCurrent()
+
+        val recreated = HomeViewModel(sources(apps = { apps }), backgroundScope)
+        recreated.refresh(); runCurrent()
+        assertEquals(listOf(AppCollection("group", "Movies", listOf("app3", "app1"))),
+            recreated.state.value.prefs.collections)
+        assertEquals(listOf("app2", "app1", "app3"), recreated.state.value.prefs.favorites)
+        assertEquals(HomePreset.Essential, recreated.state.value.prefs.homePreset)
+    }
+
     private fun sources(
         apps: suspend () -> List<AppTile> = { listOf(tile) },
         programs: suspend () -> List<WatchNextItem> = { emptyList() },
@@ -253,6 +277,8 @@ class HomeViewModelTest {
                 is HomePreference.Hide -> preferences.value.withHiddenApp(change.id)
                 is HomePreference.Unhide -> preferences.value.withUnhiddenApp(change.id)
                 is HomePreference.Favorite -> preferences.value.withFavorite(change.id, change.favorite, change.fallbackIds)
+                is HomePreference.MoveFavorite -> preferences.value.withMovedFavorite(change.id, change.direction, change.fallbackIds)
+                is HomePreference.EditCollection -> preferences.value.withCollectionEdit(change.edit, change.availableIds)
                 HomePreference.ResetFavorites -> preferences.value.withAutomaticFavorites()
                 is HomePreference.Wallpaper -> preferences.value.withWallpaper(change.choice)
                 is HomePreference.Rotation -> preferences.value.withWallpaperRotation(change.value)
