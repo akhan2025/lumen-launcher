@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.tv.TvContract
 import android.os.FileUriExposedException
+import android.provider.Settings
+import app.lumen.tv.domain.DeviceControl
 import app.lumen.tv.domain.AppTile
 import app.lumen.tv.domain.HdmiInput
 import app.lumen.tv.domain.WatchNextItem
@@ -44,6 +46,35 @@ class LaunchActions(private val activity: Activity) {
         val intent = Intent(Intent.ACTION_VIEW, TvContract.buildChannelUriForPassthroughInput(input.id))
         if (resolveActivity(intent) == null) return@tryLaunch false
         activity.startActivity(intent)
+        true
+    }
+
+    /** Never dispatch an implicit settings action to an arbitrary third-party app.
+     * Some TV firmware does not provide individual settings pages; fail safely
+     * and leave the explicitly labeled System settings shortcut available. */
+    @Suppress("DEPRECATION") // API 31 still uses integer resolver flags.
+    fun openDeviceSettings(control: DeviceControl): Boolean = tryLaunch {
+        val action = when (control) {
+            DeviceControl.System -> Settings.ACTION_SETTINGS
+            DeviceControl.Network -> Settings.ACTION_WIFI_SETTINGS
+            DeviceControl.Bluetooth -> Settings.ACTION_BLUETOOTH_SETTINGS
+            DeviceControl.Display -> Settings.ACTION_DISPLAY_SETTINGS
+            DeviceControl.Sound -> Settings.ACTION_SOUND_SETTINGS
+            DeviceControl.Storage -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            DeviceControl.Screensaver -> Settings.ACTION_DREAM_SETTINGS
+        }
+        val intent = Intent(action)
+        val flags = PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY
+        val candidates = activity.packageManager.queryIntentActivities(intent, flags)
+            .mapNotNull { it.activityInfo }
+            .filter { it.exported && it.enabled && it.applicationInfo.enabled }
+            .map { ComponentName(it.packageName, it.name) }
+            .distinct()
+        val preferred = activity.packageManager.resolveActivity(intent, flags)?.activityInfo
+            ?.let { ComponentName(it.packageName, it.name) }
+        val target = candidates.singleOrNull() ?: preferred?.takeIf { it in candidates }
+            ?: return@tryLaunch false
+        activity.startActivity(intent.setComponent(target))
         true
     }
 

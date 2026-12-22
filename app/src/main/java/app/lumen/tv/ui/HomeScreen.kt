@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Constraints
 import app.lumen.tv.BuildConfig
 import app.lumen.tv.HomeActions
 import app.lumen.tv.HomeEvent
+import app.lumen.tv.LaunchKind
 import app.lumen.tv.domain.*
 import app.lumen.tv.data.WallpaperFiles
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,8 @@ private sealed class Panel {
     object Rotation : Panel()
     object HiddenApps : Panel()
     object Inputs : Panel()
+    object DeviceControls : Panel()
+    object DeviceInfo : Panel()
 }
 
 /**
@@ -204,7 +207,8 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
     fun closePanel() {
         when (val current = panel) {
             Panel.Wallpaper -> if (focused == FocusTarget.QuickWallpaper || focused == FocusTarget.ScenePicker) dismiss() else panel = Panel.Settings
-            Panel.HiddenApps, Panel.Rotation, Panel.Preset -> panel = Panel.Settings
+            Panel.HiddenApps, Panel.Rotation, Panel.Preset, Panel.DeviceControls -> panel = Panel.Settings
+            Panel.DeviceInfo -> panel = Panel.DeviceControls
             is Panel.App -> if (current.fromGrid) panel = Panel.AllApps(current.tile.id) else dismiss()
             else -> dismiss()
         }
@@ -224,7 +228,8 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
     LaunchedEffect(actions) {
         actions.events.collect { event ->
             val message = when (event) {
-                is HomeEvent.LaunchResult -> if (!event.successful) "Unable to open this item" else null
+                is HomeEvent.LaunchResult -> if (event.successful) null else if (event.kind == LaunchKind.DeviceSettings)
+                    "This settings page is unavailable. Try System settings." else "Unable to open this item"
                 HomeEvent.PreferenceWriteFailed -> "Couldn’t save this change"
             }
             if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -643,8 +648,20 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
                     PanelOption("hidden", "Hidden apps (${state.hiddenApps.size})") { openPanel(Panel.HiddenApps) },
                     PanelOption("reset-favorites", "Reset favorites", actions::resetFavorites)) +
                     (if (state.prefs.pinned.isNotEmpty()) listOf(PanelOption("reset-pins", "Reset pins", actions::resetPins)) else emptyList()) +
-                    listOf(PanelOption("close", "Close", ::dismiss)), ::dismiss)
+                    listOf(PanelOption("device-controls", "Device controls") { openPanel(Panel.DeviceControls) },
+                        PanelOption("close", "Close", ::dismiss)), ::dismiss)
         }
+        Panel.DeviceControls -> ModalPanel(
+            "Device controls", "Open your TV’s own settings. Some pages vary by manufacturer.",
+            DeviceControl.values().map { control ->
+                PanelOption(control.name, control.label, secondaryLabel = control.description) {
+                    dismiss()
+                    actions.openDeviceSettings(control)
+                }
+            } + listOf(PanelOption("device-info", "Device information") { openPanel(Panel.DeviceInfo) },
+                PanelOption("back", "Back", ::closePanel)), ::closePanel,
+        )
+        Panel.DeviceInfo -> DeviceInformationPanel(::closePanel)
         Panel.HiddenApps -> ModalPanel("Hidden apps",
             if (state.hiddenApps.isEmpty()) "No hidden apps." else "Select an app to restore it to All Apps.",
             state.hiddenApps.map { PanelOption("app:" + it.id, it.label) { actions.unhide(it.id); panel = Panel.Settings } } +

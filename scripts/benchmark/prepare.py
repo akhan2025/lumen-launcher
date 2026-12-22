@@ -15,6 +15,11 @@ source = source.replace("// PRESET_ACTION",
     "override fun setHomePreset(preset: HomePreset) { state.value = state.value.let { it.copy(prefs = it.prefs.copy(homePreset = preset)) } }" if args.candidate else "")
 source = source.replace("// PRESET_ARG",
     'homePreset = HomePreset.fromId(intent.getStringExtra("preset")),' if args.candidate else "")
+# Keep old source archives buildable even after the HomeActions interface evolves.
+home_actions = root / "app/src/main/java/app/lumen/tv/HomeActions.kt"
+source = source.replace("// DEVICE_SETTINGS_ACTION",
+    "override fun openDeviceSettings(control: DeviceControl) = Unit"
+    if "fun openDeviceSettings(" in home_actions.read_text() else "")
 # The first-draw hook belongs only to revisions which actually expose it.
 # Keep the fixture compatible with the original legacy and approved baseline.
 wallpaper = root / "app/src/main/java/app/lumen/tv/ui/WallpaperBackground.kt"
