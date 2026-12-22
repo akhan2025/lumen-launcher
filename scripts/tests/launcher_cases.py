@@ -266,7 +266,7 @@ class Migration(unittest.TestCase):
             self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
 
         def assert_no_transfer():
-            self.assertFalse(any(c.startswith(("mkdir ", "push ")) for c in self.state()["log"]))
+            self.assertFalse(any(c.startswith(("mkdir ", "push ", "rm ")) for c in self.state()["log"]))
 
         call(False)
         assert_no_transfer()
@@ -281,6 +281,22 @@ class Migration(unittest.TestCase):
         self.env["LUMEN_ADB_SERIAL"] = selected
         call(True)
         self.assertEqual(sum(c.startswith("push ") for c in self.state()["log"]), 2)
+        self.assertTrue(any(c == "rm -f /sdcard/Android/data/app.lumen.tv/files/wallpapers/alpine.credit.txt"
+                            for c in self.state()["log"]))
+
+        credit = pack / "alpine.credit.txt"
+        credit.write_text("Example photographer — local credit", encoding="utf-8")
+        self.change(log=[])
+        call(True)
+        self.assertEqual(sum(c.startswith("push ") for c in self.state()["log"]), 3)
+        self.assertTrue(any(c.startswith("push ") and c.endswith("/wallpapers/alpine.credit.txt")
+                            for c in self.state()["log"]))
+        self.assertFalse(any(c.startswith("rm ") for c in self.state()["log"]))
+
+        credit.write_text("Invalid\nmultiline", encoding="utf-8")
+        self.change(log=[])
+        call(False)
+        assert_no_transfer()
 
     def test_wrong_or_malformed_apk_never_installs_over_existing_lumen(self):
         self.stage()
