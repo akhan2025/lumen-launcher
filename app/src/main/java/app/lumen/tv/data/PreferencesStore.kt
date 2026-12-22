@@ -43,6 +43,8 @@ private val Preset = stringPreferencesKey("home_preset")
 private val AmbientCategory = stringPreferencesKey("ambient_category")
 private val AmbientOrder = stringPreferencesKey("ambient_order")
 private val AmbientInterval = stringPreferencesKey("ambient_interval")
+private val AmbientFraming = stringPreferencesKey("ambient_framing")
+private val AmbientCaption = stringPreferencesKey("ambient_caption")
 private val DefaultAppDeclutterApplied = booleanPreferencesKey("default_apps_decluttered")
 
 private object DefaultAppDeclutterMigration : DataMigration<Preferences> {
@@ -113,6 +115,8 @@ class PreferencesStore(context: Context) {
             stored[AmbientCategory] = updated.ambient.category.id
             stored[AmbientOrder] = updated.ambient.order.id
             stored[AmbientInterval] = updated.ambient.interval.id
+            stored[AmbientFraming] = updated.ambient.framing.id
+            stored[AmbientCaption] = updated.ambient.caption.id
             stored[HiddenApps] = updated.hidden
             stored[Wallpaper] = updated.wallpaper.id
             stored[Rotation] = updated.wallpaperRotation.id
@@ -137,7 +141,8 @@ private fun Preferences.toLaunchPreferences(): LaunchPreferences {
         wallpaperSelectionRevision = this[WallpaperRevision] ?: 0L,
         homePreset = HomePreset.fromId(this[Preset]),
         collections = decodeCollections(this[Collections]),
-        ambient = AmbientPreferences.fromIds(this[AmbientCategory], this[AmbientOrder], this[AmbientInterval]),
+        ambient = AmbientPreferences.fromIds(this[AmbientCategory], this[AmbientOrder],
+            this[AmbientInterval], this[AmbientFraming], this[AmbientCaption]),
     )
 }
 

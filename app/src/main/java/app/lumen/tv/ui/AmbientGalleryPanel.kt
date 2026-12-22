@@ -6,7 +6,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +34,9 @@ import app.lumen.tv.data.AmbientGalleryFiles
 import app.lumen.tv.data.AmbientPhoto
 import app.lumen.tv.domain.AmbientGallerySession
 import app.lumen.tv.domain.AmbientCategory
+import app.lumen.tv.domain.AmbientEntry
+import app.lumen.tv.domain.AmbientCaption
+import app.lumen.tv.domain.AmbientFraming
 import app.lumen.tv.domain.AmbientOrder
 import app.lumen.tv.domain.AmbientInterval
 import app.lumen.tv.domain.WallpaperChoice
@@ -45,11 +47,13 @@ private const val AmbientChromeMillis = 5_000L
 /** Manual, full-screen exhibit. No system screensaver, wake lock or Home wallpaper mutation. */
 @Composable
 internal fun AmbientGalleryPanel(
-    start: WallpaperChoice,
-    photos: List<WallpaperChoice>,
+    start: AmbientEntry,
+    photos: List<AmbientEntry>,
     category: AmbientCategory,
     order: AmbientOrder,
     interval: AmbientInterval,
+    framing: AmbientFraming,
+    caption: AmbientCaption,
     exitLabel: String,
     onClose: () -> Unit,
 ) {
@@ -102,6 +106,9 @@ internal fun AmbientGalleryPanel(
             if (!foreground) {
                 session = session.pause()
                 centerDown = false
+            } else {
+                chromeVisible = true
+                interaction++
             }
         }
         LaunchedEffect(playing, desired, displayed?.choice, foreground, interaction, interval) {
@@ -114,9 +121,17 @@ internal fun AmbientGalleryPanel(
                 session = session.step(forward = true)
             }
         }
-        LaunchedEffect(interaction, foreground, displayed?.choice) {
-            chromeVisible = true
-            if (foreground) {
+        val frameReady = displayed != null
+        LaunchedEffect(frameReady) {
+            // Reveal once when the first frame arrives (even after a slow
+            // load), not on every automatically rotated photo.
+            if (frameReady) {
+                chromeVisible = true
+                interaction++
+            }
+        }
+        LaunchedEffect(interaction, foreground) {
+            if (foreground && chromeVisible) {
                 delay(AmbientChromeMillis)
                 chromeVisible = false
             }
@@ -133,6 +148,7 @@ internal fun AmbientGalleryPanel(
                             else if (event.type == KeyEventType.KeyUp && centerDown) {
                                 centerDown = false
                                 session = session.togglePlay()
+                                chromeVisible = true
                                 interaction++
                             }
                             true
@@ -140,12 +156,16 @@ internal fun AmbientGalleryPanel(
                         event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> {
                             if (event.type == KeyEventType.KeyDown) {
                                 session = session.step(forward = event.key == Key.DirectionRight)
+                                chromeVisible = true
                                 interaction++
                             }
                             true
                         }
                         event.key == Key.DirectionUp || event.key == Key.DirectionDown -> {
-                            if (event.type == KeyEventType.KeyDown) interaction++
+                            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                chromeVisible = !chromeVisible
+                                interaction++
+                            }
                             true
                         }
                         else -> false
@@ -155,8 +175,9 @@ internal fun AmbientGalleryPanel(
             val frame = displayed
             val empty = session.photos.isEmpty()
             if (frame != null && !empty) {
-                Image(frame.image, contentDescription = null, modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit)
+                Image(frame.image, contentDescription = frame.choice.label,
+                    modifier = Modifier.fillMaxSize().testTag("ambient-artwork"),
+                    contentScale = if (framing == AmbientFraming.Fill) ContentScale.Crop else ContentScale.Fit)
             } else {
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(LumenBackground, LumenBackgroundEnd))),
                     contentAlignment = Alignment.Center) {
@@ -176,44 +197,88 @@ internal fun AmbientGalleryPanel(
                 }
             }
             if (chromeVisible && frame != null && !empty) {
-                val margin = if (maxWidth < 720.dp || maxHeight < 460.dp) 24.dp else 48.dp
-                val titleSize = if (maxWidth < 720.dp) 27.sp else 36.sp
+                val compact = maxWidth < 800.dp || maxHeight < 460.dp
                 val photoCount = session.photos.size
                 val frameIndex = session.photos.indexOf(frame.choice) + 1
-                val switching = frame.choice != desired
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-                    .padding(horizontal = margin, vertical = 28.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Ambient Gallery · ${category.label}", color = Color(0xFFF0D7AB), fontSize = 11.sp,
-                                letterSpacing = 1.4.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(6.dp))
-                            Text(frame.choice.label, Modifier.testTag("ambient-title"), color = Color.White,
-                                fontFamily = FontFamily.Serif, fontSize = titleSize,
-                                lineHeight = 40.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            (frame.credit ?: frame.choice.artist)?.let { credit ->
-                                Text(credit, color = Color(0xFFE5E1D8), fontSize = 15.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Spacer(Modifier.height(9.dp))
-                            Text(if (switching) "Loading next scene…" else if (photoCount > 1)
-                                "←  →  Browse     ·     OK  Play / pause     ·     Back  Exit"
-                                else "Back  Exit", color = Muted, fontSize = 13.sp,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (photoCount > 1) {
-                            val progress = if (order == AmbientOrder.Ordered) "$frameIndex / $photoCount" else "$photoCount photos"
-                            val status = if (playing) "Playing" else "Paused"
-                            Text("$status · ${order.label} · $progress",
-                                color = Color.White, fontSize = 13.sp,
-                                modifier = Modifier.background(Color(0xAA15191E), RoundedCornerShape(30.dp))
-                                    .padding(horizontal = 14.dp, vertical = 9.dp))
-                        }
+                AmbientExhibitChrome(
+                    frame = frame, category = category, caption = caption, framing = framing,
+                    progress = if (photoCount == 1) "1 photo"
+                        else if (order == AmbientOrder.Ordered) "$frameIndex / $photoCount" else "$photoCount photos",
+                    status = if (playing) "Playing" else "Paused",
+                    order = order, canRotate = photoCount > 1, switching = frame.choice != desired,
+                    compact = compact, modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+        }
+    }
+}
+
+/** A small museum label and a separate remote legend, both temporary.
+ * A plain matte is readable against white art as well as dark photography.
+ * Nothing is blurred, continuously animated, or baked into the image. */
+@Composable
+private fun AmbientExhibitChrome(
+    frame: AmbientPhoto,
+    category: AmbientCategory,
+    caption: AmbientCaption,
+    framing: AmbientFraming,
+    progress: String,
+    status: String,
+    order: AmbientOrder,
+    canRotate: Boolean,
+    switching: Boolean,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val paper = Color(0xFFF5F0E6)
+    val gold = Color(0xFFE8D3A5)
+    val matte = Color(0xE6141412)
+    val margin = if (compact) 20.dp else 38.dp
+    val gap = if (compact) 12.dp else 24.dp
+    Row(modifier.fillMaxWidth().padding(horizontal = margin, vertical = margin)
+        .testTag("ambient-chrome"), verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(gap)) {
+        if (caption == AmbientCaption.Discreet) {
+            Column(Modifier.weight(1f).testTag("ambient-caption").background(matte)) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(gold))
+                Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 12.dp else 20.dp,
+                    vertical = if (compact) 9.dp else 14.dp)) {
+                    Text(category.label, color = gold, fontSize = if (compact) 11.sp else 13.sp,
+                        lineHeight = if (compact) 13.sp else 16.sp, letterSpacing = 1.1.sp,
+                        fontWeight = FontWeight.Medium, maxLines = 1)
+                    Spacer(Modifier.height(4.dp))
+                    Text(frame.choice.label, Modifier.testTag("ambient-title"), color = paper,
+                        fontFamily = FontFamily.Serif, fontSize = if (compact) 24.sp else 36.sp,
+                        lineHeight = if (compact) 27.sp else 40.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    (frame.credit ?: frame.choice.artist)?.let { credit ->
+                        Spacer(Modifier.height(3.dp))
+                        Text(credit, color = paper.copy(alpha = .84f), fontSize = if (compact) 12.sp else 15.sp,
+                            lineHeight = if (compact) 15.sp else 18.sp, maxLines = 4,
+                            overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
+        } else Spacer(Modifier.weight(1f))
+        Column(Modifier.width(if (compact) 204.dp else 250.dp)
+            .testTag("ambient-controls").background(matte)
+            .padding(horizontal = if (compact) 11.dp else 16.dp, vertical = if (compact) 9.dp else 13.dp)) {
+            Text(if (switching) "Opening next photo…" else if (canRotate) "$status  ·  ${order.label}"
+                    else "Single photo",
+                color = paper, fontSize = if (compact) 14.sp else 16.sp,
+                fontWeight = FontWeight.Medium, lineHeight = if (compact) 17.sp else 20.sp, maxLines = 1)
+            Text(if (framing == AmbientFraming.Fill) "$progress  ·  Fill (crop)" else progress,
+                color = gold, fontSize = if (compact) 11.sp else 13.sp, lineHeight = if (compact) 15.sp else 17.sp,
+                maxLines = 1)
+            Spacer(Modifier.height(if (compact) 5.dp else 7.dp))
+            if (canRotate) {
+                Text("←  →  Browse    OK  Play / pause", color = paper.copy(alpha = .82f),
+                    fontSize = if (compact) 11.sp else 13.sp, lineHeight = if (compact) 15.sp else 17.sp,
+                    maxLines = 1)
+            }
+            Text("↑  ↓  Hide    Back  Exit", color = paper.copy(alpha = .82f),
+                fontSize = if (compact) 11.sp else 13.sp, lineHeight = if (compact) 15.sp else 17.sp,
+                maxLines = 1)
         }
     }
 }

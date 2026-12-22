@@ -160,4 +160,17 @@ class AmbientGalleryTest {
             edited.ambient.order.id, edited.ambient.interval.id))
     }
 
+    @Test fun exhibitionPresentationPreferencesDefaultAndRemainIndependent() {
+        val base = LaunchPreferences(emptyList(), emptySet(), wallpaper = Coast)
+        val edited = base.withAmbientEdit(AmbientPreferenceEdit.Framing(AmbientFraming.Fill))
+            .withAmbientEdit(AmbientPreferenceEdit.Caption(AmbientCaption.Hidden))
+        assertEquals(AmbientPreferences(), AmbientPreferences.fromIds(null, null, null, "unknown", "unknown"))
+        assertEquals(AmbientFraming.Fill, edited.ambient.framing)
+        assertEquals(AmbientCaption.Hidden, edited.ambient.caption)
+        assertEquals(base, edited.copy(ambient = base.ambient))
+        assertEquals(edited.ambient, AmbientPreferences.fromIds("all", "ordered", "1m", "fill", "hidden"))
+        assertEquals(edited.ambient, edited.withAmbientEdit(AmbientPreferenceEdit.Category(AmbientCategory.Cities))
+            .withAmbientEdit(AmbientPreferenceEdit.Category(AmbientCategory.All)).ambient)
+    }
+
 }
