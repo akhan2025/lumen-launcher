@@ -91,7 +91,7 @@ def is_source_url(value):
         return False
 
 
-def provenance(root, ids, errors, warnings, strict):
+def provenance(root, ids, hashes, errors, warnings, strict):
     path = root / "provenance.json"
     missing = errors if strict else warnings
     if not path.exists() and not path.is_symlink():
@@ -123,6 +123,11 @@ def provenance(root, ids, errors, warnings, strict):
         seen.add(identifier)
         if identifier not in ids:
             errors.append(f"{identifier}: provenance entry has no matching JPEG")
+        expected = record.get("jpeg_sha256")
+        if expected is None:
+            missing.append(f"{identifier}: missing JPEG digest in provenance")
+        elif not isinstance(expected, str) or expected != hashes.get(identifier):
+            errors.append(f"{identifier}: stale or invalid JPEG digest in provenance")
         if record.get("category") != CATEGORY[identifier]:
             errors.append(f"{identifier}: mismatched provenance category")
         if any(not isinstance(record.get(field), str) or not record[field].strip()
@@ -157,6 +162,7 @@ def inspect_pack(root, strict):
         errors.append("No local JPEGs")
     ids = {path.stem for path in photos if path.stem in CATEGORY}
     digests = {}
+    photo_hashes = {}
     for photo in photos:
         identifier = photo.stem
         if identifier not in CATEGORY:
@@ -170,6 +176,7 @@ def inspect_pack(root, strict):
             if digest in digests:
                 warnings.append(f"{identifier}: byte-identical image to {digests[digest]}")
             digests[digest] = identifier
+            photo_hashes[identifier] = digest
         except (OSError, ValueError) as exc:
             errors.append(f"{identifier}: {exc if isinstance(exc, ValueError) else 'unreadable JPEG'}")
         try:
@@ -192,7 +199,7 @@ def inspect_pack(root, strict):
     for path in pack.glob("*.credit.txt"):
         if path.name.removesuffix(".credit.txt") not in ids:
             errors.append("Orphan or unrecognized credit sidecar")
-    provenance(root, ids, errors, warnings, strict)
+    provenance(root, ids, photo_hashes, errors, warnings, strict)
     return dict(counts=counts, errors=errors, warnings=warnings)
 
 

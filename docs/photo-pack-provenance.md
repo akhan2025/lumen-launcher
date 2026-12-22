@@ -56,7 +56,8 @@ schema-shaped example only; its placeholder values are not image sources.
       "license": "Replace with verified rights statement",
       "license_url": "https://example.invalid/license",
       "retrieved_on": "YYYY-MM-DD",
-      "modifications": "Resized; no crop for gallery"
+      "modifications": "Resized; no crop for gallery",
+      "jpeg_sha256": "Replace with the 64-digit SHA-256 of the final local JPEG"
     }
   ]
 }
@@ -82,8 +83,14 @@ python3 scripts/validate-wallpaper-pack.py
 python3 scripts/validate-wallpaper-pack.py --pack /path/to/local-wallpapers --require-provenance
 ```
 
-The exit status is nonzero for structural errors. Missing provenance is a
-warning unless explicitly required; missing display credit is always optional.
+The exit status is nonzero for structural errors. Missing provenance (including
+its JPEG digest) is a warning unless explicitly required; missing display
+credit is always optional. Create the digest from the final local JPEG,
+not its thumbnail or downloaded source. For example on macOS:
+`shasum -a 256 local-wallpapers/wallpapers/alpine.jpg`.
+A mismatched digest rejects the record even in non-strict mode. When replacing
+any photo at an existing ID, update the provenance and credit together or
+remove their old records; digest matching cannot prove the credit is correct.
 The JSON output contains counts, recognized IDs and generic diagnostics,
 not credit strings, source links or personal filenames. JPEG marker and
 dimension checks cannot fully decode pixels; completing a provenance record

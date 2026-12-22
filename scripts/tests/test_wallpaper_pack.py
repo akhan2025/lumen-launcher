@@ -1,6 +1,7 @@
 """Offline validator contract, independent of ADB or real image packs."""
 import base64
 import json
+import hashlib
 import pathlib
 import subprocess
 import sys
@@ -67,10 +68,16 @@ class WallpaperPack(unittest.TestCase):
             "source_page": "https://example.invalid/source", "license": "Test fixture",
             "license_url": "https://example.invalid/rights",
             "retrieved_on": "2026-12-21", "modifications": "None",
+            "jpeg_sha256": hashlib.sha256(JPEG).hexdigest(),
         }
         (self.root / "provenance.json").write_text(json.dumps({"photos": [entry]}))
         result, report = self.run_validator("--require-provenance")
         self.assertEqual(result.returncode, 0, report["errors"])
+        stale = dict(entry, jpeg_sha256="0" * 64)
+        (self.root / "provenance.json").write_text(json.dumps({"photos": [stale]}))
+        result, report = self.run_validator("--require-provenance")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(any("digest" in error for error in report["errors"]))
         (self.root / "provenance.json").write_text(json.dumps({"photos": [entry, entry]}))
         result, report = self.run_validator("--require-provenance")
         self.assertNotEqual(result.returncode, 0)
