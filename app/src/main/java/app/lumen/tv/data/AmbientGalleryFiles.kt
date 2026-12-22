@@ -1,13 +1,13 @@
 package app.lumen.tv.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import app.lumen.tv.domain.AmbientCreditMaxBytes
-import app.lumen.tv.domain.WallpaperChoice
-import app.lumen.tv.domain.ambientCredit
+import app.lumen.tv.domain.*
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -20,50 +20,31 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal data class AmbientPhoto(val choice: WallpaperChoice, val image: ImageBitmap, val credit: String?)
+internal data class AmbientPhoto(val choice: AmbientEntry, val image: ImageBitmap, val credit: String?)
 
 /** Separate from the graded Home backdrop: present the original JPEG in a fitted frame. */
 internal object AmbientGalleryFiles {
     // Keep all scrubbing and dialog re-entry requests serialized, even if a
     // native decode cannot cancel immediately. Do not retain a photo cache.
     private val decoder = Mutex()
-    private const val MAX_JPEG_BYTES = 3 * 1024 * 1024
-    private const val MAX_SOURCE_PIXELS = 24_000_000L
-
-    suspend fun installed(context: Context): List<WallpaperChoice> = withContext(Dispatchers.IO) {
-        WallpaperFiles.available(context).filterNot { it == WallpaperChoice.Gradient }
+    suspend fun installed(context: Context): List<AmbientEntry> = withContext(Dispatchers.IO) {
+        val legacy = WallpaperFiles.available(context).filterNot { it == WallpaperChoice.Gradient }
+        val custom = context.getExternalFilesDir(null)?.let { AmbientCatalogFiles.installed(it) }.orEmpty()
+        legacy + custom
     }
 
-    suspend fun load(context: Context, choice: WallpaperChoice): AmbientPhoto? =
+    suspend fun load(context: Context, choice: AmbientEntry): AmbientPhoto? =
         decoder.withLock {
             withContext(Dispatchers.IO) {
-                val file = WallpaperFiles.source(context, choice) ?: return@withContext null
-                if (file.length() !in 1L until MAX_JPEG_BYTES.toLong()) return@withContext null
-                val bitmap = try {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { imageDecoder, info, _ ->
-                        val width = info.size.width
-                        val height = info.size.height
-                        require(info.mimeType == "image/jpeg" && width > 0 && height > 0 &&
-                            width.toLong() * height <= MAX_SOURCE_PIXELS)
-                        // Limit the ungraded image to 1080p, 8-bit sRGB. The
-                        // exact pixel aspect ratio survives via ContentScale.Fit.
-                        val scale = minOf(1.0, 1920.0 / width, 1080.0 / height)
-                        imageDecoder.setTargetSize((width * scale).roundToInt().coerceAtLeast(1),
-                            (height * scale).roundToInt().coerceAtLeast(1))
-                        imageDecoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        imageDecoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
-                    }
-                } catch (_: IOException) {
-                    null
-                } catch (_: IllegalArgumentException) {
-                    null
-                } catch (_: SecurityException) {
-                    null
-                } ?: return@withContext null
-                // If a newer key event cancelled this request, dispose of its
-                // unpublished allocation instead of waiting for GC.
+                val bytes = photoBytes(context, choice) ?: return@withContext null
+                val bitmap = decode(bytes, preview = false, sourceIsPreview = false)
+                    ?: return@withContext null
+                // Dispose of an unpublished allocation if a newer request cancels it.
                 try {
-                    val attribution = credit(context, choice)
+                    val attribution = when (choice) {
+                        is AmbientCatalogEntry -> choice.credit
+                        is WallpaperChoice -> credit(context, choice)
+                    }
                     currentCoroutineContext().ensureActive()
                     AmbientPhoto(choice, bitmap.asImageBitmap(), attribution)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -72,6 +53,71 @@ internal object AmbientGalleryFiles {
                 }
             }
         }
+
+    /** Load only on demand (e.g. representative cards), never a full thumbnail
+     * cache. Validate the original content before using an optional local preview. */
+    suspend fun thumbnail(context: Context, entry: AmbientEntry): ImageBitmap? =
+        decoder.withLock {
+            withContext(Dispatchers.IO) {
+                val original = photoBytes(context, entry) ?: return@withContext null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                try { BitmapFactory.decodeByteArray(original, 0, original.size, bounds) }
+                catch (_: RuntimeException) { return@withContext null }
+                if (bounds.outMimeType != "image/jpeg" ||
+                    !AmbientCatalogFiles.validDimensions(bounds.outWidth, bounds.outHeight, false))
+                    return@withContext null
+                val preview = when (entry) {
+                    is AmbientCatalogEntry -> context.getExternalFilesDir(null)?.let {
+                        AmbientCatalogFiles.verifiedThumbnail(it, entry)
+                    }
+                    is WallpaperChoice -> WallpaperFiles.source(context, entry, thumbnail = true)?.let {
+                        AmbientCatalogFiles.readBounded(it, AmbientThumbnailMaxBytes - 1)
+                    }
+                }
+                val bitmap = preview?.let { decode(it, preview = true, sourceIsPreview = true) }
+                    ?: decode(original, preview = true, sourceIsPreview = false) ?: return@withContext null
+                try {
+                    currentCoroutineContext().ensureActive()
+                    bitmap.asImageBitmap()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    bitmap.recycle()
+                    throw cancelled
+                }
+            }
+        }
+
+    private fun photoBytes(context: Context, entry: AmbientEntry): ByteArray? = when (entry) {
+        is WallpaperChoice -> WallpaperFiles.source(context, entry)?.let {
+            AmbientCatalogFiles.readBounded(it, AmbientJpegMaxBytes - 1)
+        }
+        is AmbientCatalogEntry -> context.getExternalFilesDir(null)?.let {
+            AmbientCatalogFiles.verifiedPhoto(it, entry)
+        }
+    }
+
+    private fun decode(bytes: ByteArray, preview: Boolean, sourceIsPreview: Boolean): Bitmap? = try {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { imageDecoder, info, _ ->
+            val width = info.size.width
+            val height = info.size.height
+            require(info.mimeType == "image/jpeg" &&
+                AmbientCatalogFiles.validDimensions(width, height, sourceIsPreview))
+            // Fit within the destination dimensions, keeping portrait and
+            // landscape artwork intact. Both paths use 8-bit sRGB.
+            val targetWidth = if (preview) 320.0 else 1920.0
+            val targetHeight = if (preview) 180.0 else 1080.0
+            val scale = minOf(1.0, targetWidth / width, targetHeight / height)
+            imageDecoder.setTargetSize((width * scale).roundToInt().coerceAtLeast(1),
+                (height * scale).roundToInt().coerceAtLeast(1))
+            imageDecoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            imageDecoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
 
     private fun credit(context: Context, choice: WallpaperChoice): String? {
         return try {
