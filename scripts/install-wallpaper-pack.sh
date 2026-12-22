@@ -58,15 +58,14 @@ with (state_dir / "lock").open("a") as lock:
     dest = "/sdcard/Android/data/app.lumen.tv/files/wallpapers"
     shell("mkdir", "-p", dest + "/thumbs")
     for file in files:
+        # Clear attribution before replacing the photo. If transfer fails,
+        # missing credit is preferable to attributing new art to an old artist.
+        # Only the explicitly imported photo's own sidecar is affected.
+        credit_dest = dest + "/" + file.stem + ".credit.txt"
+        shell("rm", "-f", credit_dest)
         adb("push", str(file), dest + "/" + file.name)
         adb("push", str(pack / "thumbs" / file.name), dest + "/thumbs/" + file.name)
-        # Only update metadata for the explicitly imported photo. Remove an
-        # old credit if a replacement photo has no sidecar, to avoid
-        # attributing the replacement to the previous photographer.
-        credit_dest = dest + "/" + file.stem + ".credit.txt"
         if file.stem in credits:
             adb("push", str(credits[file.stem]), credit_dest)
-        else:
-            shell("rm", "-f", credit_dest)
 print(f"Copied {len(files)} personal wallpapers and matching thumbnails to Lumen's directory")
 PY

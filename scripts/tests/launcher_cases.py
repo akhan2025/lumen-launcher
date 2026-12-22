@@ -291,7 +291,9 @@ class Migration(unittest.TestCase):
         self.assertEqual(sum(c.startswith("push ") for c in self.state()["log"]), 3)
         self.assertTrue(any(c.startswith("push ") and c.endswith("/wallpapers/alpine.credit.txt")
                             for c in self.state()["log"]))
-        self.assertFalse(any(c.startswith("rm ") for c in self.state()["log"]))
+        transfers = [c for c in self.state()["log"] if c.startswith(("rm ", "push "))]
+        self.assertEqual(transfers[0], "rm -f /sdcard/Android/data/app.lumen.tv/files/wallpapers/alpine.credit.txt")
+        self.assertTrue(transfers[-1].endswith("/wallpapers/alpine.credit.txt"))
 
         credit.write_text("Invalid\nmultiline", encoding="utf-8")
         self.change(log=[])
