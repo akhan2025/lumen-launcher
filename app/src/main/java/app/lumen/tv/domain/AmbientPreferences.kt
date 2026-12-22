@@ -1,0 +1,78 @@
+package app.lumen.tv.domain
+
+/** Stable local library IDs; Gradient is not a photograph in any collection. */
+enum class AmbientCategory(val id: String, val label: String) {
+    All("all", "All"),
+    Landscapes("landscapes", "Landscapes"),
+    Wildlife("wildlife", "Wildlife"),
+    Cities("cities", "Cities"),
+    FineArt("fine-art", "Fine Art");
+
+    companion object {
+        fun fromId(id: String?): AmbientCategory = values().firstOrNull { it.id == id } ?: All
+    }
+}
+
+internal fun WallpaperChoice.ambientCategory(): AmbientCategory? = when (this) {
+    WallpaperChoice.Alpine, WallpaperChoice.Coast, WallpaperChoice.Forest, WallpaperChoice.Aurora,
+    WallpaperChoice.Desert, WallpaperChoice.Dolomites, WallpaperChoice.Waterfall, WallpaperChoice.Banff,
+    WallpaperChoice.Napali -> AmbientCategory.Landscapes
+    WallpaperChoice.Fox, WallpaperChoice.Wolf, WallpaperChoice.Elephant, WallpaperChoice.Owl -> AmbientCategory.Wildlife
+    WallpaperChoice.NewYork, WallpaperChoice.Tokyo, WallpaperChoice.Kyoto, WallpaperChoice.Amsterdam,
+    WallpaperChoice.Paris -> AmbientCategory.Cities
+    WallpaperChoice.Turner, WallpaperChoice.Monet, WallpaperChoice.Cole, WallpaperChoice.Hokusai,
+    WallpaperChoice.VanGogh, WallpaperChoice.Bierstadt -> AmbientCategory.FineArt
+    WallpaperChoice.Gradient -> null
+}
+
+internal fun ambientPhotos(installed: List<WallpaperChoice>, category: AmbientCategory): List<WallpaperChoice> =
+    installed.filter {
+        val actual = it.ambientCategory()
+        actual != null && (category == AmbientCategory.All || actual == category)
+    }.distinct()
+
+enum class AmbientOrder(val id: String, val label: String) {
+    Ordered("ordered", "Ordered"),
+    Shuffle("shuffle", "Shuffle");
+
+    companion object {
+        fun fromId(id: String?): AmbientOrder = values().firstOrNull { it.id == id } ?: Ordered
+    }
+}
+
+enum class AmbientInterval(val id: String, val label: String, val millis: Long) {
+    FifteenSeconds("15s", "15 seconds", 15_000L),
+    ThirtySeconds("30s", "30 seconds", 30_000L),
+    OneMinute("1m", "1 minute", 60_000L),
+    TwoMinutes("2m", "2 minutes", 120_000L),
+    FiveMinutes("5m", "5 minutes", 300_000L);
+
+    companion object {
+        fun fromId(id: String?): AmbientInterval = values().firstOrNull { it.id == id } ?: OneMinute
+    }
+}
+
+/** Independent of the Home wallpaper selection, revision and idle rotation. */
+data class AmbientPreferences(
+    val category: AmbientCategory = AmbientCategory.All,
+    val order: AmbientOrder = AmbientOrder.Ordered,
+    val interval: AmbientInterval = AmbientInterval.OneMinute,
+) {
+    companion object {
+        fun fromIds(category: String?, order: String?, interval: String?) =
+            AmbientPreferences(AmbientCategory.fromId(category), AmbientOrder.fromId(order), AmbientInterval.fromId(interval))
+    }
+}
+
+sealed interface AmbientPreferenceEdit {
+    data class Category(val value: AmbientCategory) : AmbientPreferenceEdit
+    data class Order(val value: AmbientOrder) : AmbientPreferenceEdit
+    data class Interval(val value: AmbientInterval) : AmbientPreferenceEdit
+}
+
+/** Apply one field to the latest persisted snapshot so edits do not race with other preferences. */
+fun LaunchPreferences.withAmbientEdit(edit: AmbientPreferenceEdit): LaunchPreferences = copy(ambient = when (edit) {
+    is AmbientPreferenceEdit.Category -> ambient.copy(category = edit.value)
+    is AmbientPreferenceEdit.Order -> ambient.copy(order = edit.value)
+    is AmbientPreferenceEdit.Interval -> ambient.copy(interval = edit.value)
+})

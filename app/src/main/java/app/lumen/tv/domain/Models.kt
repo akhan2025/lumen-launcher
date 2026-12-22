@@ -74,6 +74,7 @@ data class LaunchPreferences(
     val wallpaperSelectionRevision: Long = 0L,
     val homePreset: HomePreset = HomePreset.Gallery,
     val collections: List<AppCollection> = emptyList(),
+    val ambient: AmbientPreferences = AmbientPreferences(),
 )
 
 data class WatchNextItem(

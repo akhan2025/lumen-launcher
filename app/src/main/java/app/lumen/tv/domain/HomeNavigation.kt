@@ -1,7 +1,18 @@
 package app.lumen.tv.domain
 
 /** The visual order of the scrollable body. Header and Sidebar never scroll. */
-internal enum class HomeSection { Header, Sidebar, Gallery, Favorites, Featured, Programs, Scenes, Explore, Quick }
+internal sealed interface HomeSection {
+    object Header : HomeSection
+    object Sidebar : HomeSection
+    object Gallery : HomeSection
+    object Favorites : HomeSection
+    object Featured : HomeSection
+    object Programs : HomeSection
+    object Scenes : HomeSection
+    object Explore : HomeSection
+    object Quick : HomeSection
+    data class Collection(val id: String) : HomeSection
+}
 
 internal data class HomeNavRow(val section: HomeSection, val targets: List<FocusTarget>)
 
@@ -47,7 +58,7 @@ internal fun homeNavigationTarget(
         if (direction == HomeDirection.Left && index < 0 && sidebar != null) {
             val target = when (row.section) {
                 HomeSection.Programs -> FocusTarget.EssentialWatchNext
-                HomeSection.Explore -> FocusTarget.EssentialApps
+                HomeSection.Explore, is HomeSection.Collection -> FocusTarget.EssentialApps
                 HomeSection.Scenes, HomeSection.Quick -> FocusTarget.EssentialPersonalize
                 else -> FocusTarget.EssentialHome
             }
@@ -76,6 +87,7 @@ internal fun homeRows(
     scenes: List<WallpaperChoice>,
     moreApps: List<AppTile>,
     inputs: List<HdmiInput>,
+    collectionShelves: List<HomeCollectionShelf> = emptyList(),
 ): List<HomeNavRow> {
     val header = HomeNavRow(HomeSection.Header, listOf(FocusTarget.Hdmi, FocusTarget.Settings))
     val sidebar = HomeNavRow(HomeSection.Sidebar, listOf(FocusTarget.EssentialHome,
@@ -93,6 +105,12 @@ internal fun homeRows(
                 else { add(gallery); add(apps) }
             }
             HomePreset.Essential -> { add(sidebar); add(apps); if (programs.isNotEmpty()) add(watching) }
+        }
+        for (shelf in collectionShelves) {
+            if (shelf.apps.isNotEmpty()) {
+                add(HomeNavRow(HomeSection.Collection(shelf.id),
+                    shelf.apps.map { FocusTarget.CollectionApp(shelf.id, it.id) } + FocusTarget.CollectionOpen(shelf.id)))
+            }
         }
         if (scenes.isNotEmpty()) add(HomeNavRow(HomeSection.Scenes, scenes.map { FocusTarget.Scene(it) }))
         if (moreApps.isNotEmpty()) add(HomeNavRow(HomeSection.Explore, moreApps.map { FocusTarget.ExploreApp(it.id) }))

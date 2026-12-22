@@ -25,17 +25,29 @@ Choose the image in Lumen's Wallpaper settings. Rotation can be turned off or se
 
 ## Ambient gallery
 
-Open **Quick access → Ambient gallery** in any Home layout, **Settings →
-Ambient gallery**, or hold OK on a Scene to begin with that photograph.
-Your selected Home wallpaper and wallpaper rotation preference are unchanged.
-The exhibit starts paused: Left/Right browse the local pack (wrapping at the
-ends), OK starts or pauses a one-minute slideshow, Up/Down reveal the artwork
-caption and controls, and Back returns to the original Home focus. The caption
-and controls hide after five seconds without input. A one-photo pack remains
-manual; an empty or unreadable pack shows a gradient fallback with an exit
-hint. Rotation pauses if the gallery loses focus or the activity backgrounds.
-This is an explicit Lumen panel, not a system screensaver; Android's normal
-sleep/display policy is left unchanged.
+Open **Quick access → Ambient gallery** in any Home layout or **Settings →
+Ambient gallery**. The library shows All, Landscapes, Wildlife, Cities and Fine
+Art, with locally installed photo counts (including empty collections). Choose
+a collection to browse; Back returns from the exhibit to the library and then
+to the original Home focus. Hold OK on a Scene to start directly at that photo
+in its category; Back returns directly to the Scene without changing the saved
+library category.
+
+The library also offers **Playback** (Ordered or Shuffle) and **Duration**
+(15 or 30 seconds, one, two or five minutes). The selected category and these
+playback settings are persisted locally, separately from the Home wallpaper and
+its rotation preference. Existing installations default to All, Ordered and one
+minute. Each exhibit always starts paused; press OK to play or pause. In Ordered
+mode Left/Right wrap at the ends. Shuffle selects each available photo before
+repeating and avoids an immediate repeat across consecutive cycles; Left revisits
+the retained browsing history (up to two cycles), Right follows it or selects the
+next shuffled photo. An interval begins only once the requested photo has decoded
+and is displayed. Up/Down reveal the artwork caption and controls; they hide
+after five seconds without input. A one-photo collection remains manual; an empty
+or unreadable collection shows a gradient fallback with an exit hint. Rotation
+pauses if the gallery loses focus or the activity backgrounds. This is an
+explicit Lumen panel, not a system screensaver; Android's normal sleep/display
+policy is left unchanged.
 
 Artwork is fitted to the screen without cropping, retaining its original
 aspect ratio. The viewer accepts the same recognized JPEGs below 3 MiB,

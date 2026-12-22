@@ -8,7 +8,7 @@ import org.junit.Test
 class CollectionCodecTest {
     @Test fun escapesNamesAndAppIdsAndPreservesCollectionAndMemberOrder() {
         val collections = listOf(
-            AppCollection("1", "Film \"Night\"", listOf("b", "a\\tag")),
+            AppCollection("1", "Film \"Night\"", listOf("b", "a\\tag"), showOnHome = true),
             AppCollection("2", "Art & Music", emptyList()),
         )
         assertEquals(collections, decodeCollections(encodeCollections(collections)))

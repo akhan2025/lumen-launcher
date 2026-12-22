@@ -35,8 +35,9 @@ internal fun AppRail(
     apps: List<AppTile>, actions: HomeActions, list: LazyListState,
     width: Dp, margin: Dp, gap: Dp, anchor: (FocusTarget) -> Modifier,
     focus: (FocusTarget) -> Unit, menu: (AppTile) -> Unit, allApps: () -> Unit,
+    collection: HomeCollectionShelf? = null,
 ) {
-    RailHeading("Favorites", margin)
+    RailHeading(collection?.name ?: "Favorites", margin)
     LazyRow(
         state = list,
         modifier = Modifier.fillMaxWidth().focusGroup(),
@@ -44,10 +45,11 @@ internal fun AppRail(
         horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
         items(apps, key = { "app:${it.id}" }) { app ->
-            val target = FocusTarget.App(app.id)
+            val target = collection?.let { FocusTarget.CollectionApp(it.id, app.id) } ?: FocusTarget.App(app.id)
+            val description = collection?.let { "${app.label} in ${it.name}" } ?: app.label
             var artwork by remember(app, actions) { mutableStateOf<Artwork?>(null) }
             LaunchedEffect(app, actions) { artwork = actions.appArtwork(app) }
-            FocusTile(app.label, Modifier.width(width).aspectRatio(16f / 9f).then(anchor(target)),
+            FocusTile(description, Modifier.width(width).aspectRatio(16f / 9f).then(anchor(target)),
                 onClick = { actions.launchApp(app) }, onLongClick = { menu(app) }, onFocus = { focus(target) },
                 radius = GalleryCardRadius,
                 containerColor = Color(0x352B3947),
@@ -57,8 +59,10 @@ internal fun AppRail(
             }
         }
         item(key = "all-apps") {
-            FocusTile("All apps", Modifier.width(width).aspectRatio(16f / 9f).then(anchor(FocusTarget.AllApps)),
-                onClick = allApps, onFocus = { focus(FocusTarget.AllApps) }, radius = GalleryCardRadius,
+            val target = collection?.let { FocusTarget.CollectionOpen(it.id) } ?: FocusTarget.AllApps
+            val description = collection?.let { "Open collection: ${it.name}" } ?: "All apps"
+            FocusTile(description, Modifier.width(width).aspectRatio(16f / 9f).then(anchor(target)),
+                onClick = allApps, onFocus = { focus(target) }, radius = GalleryCardRadius,
                 containerColor = Color(0x162B3947), idleBorderAlpha = .34f) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     Canvas(Modifier.size(20.dp)) {
@@ -70,7 +74,10 @@ internal fun AppRail(
                         }
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text("All apps", color = Color.White, style = MaterialTheme.typography.titleMedium, fontSize = 14.sp)
+                    Text(if (collection == null) "All apps" else "Open collection",
+                        color = Color.White, style = MaterialTheme.typography.titleMedium,
+                        fontSize = if (collection == null) 14.sp else 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -83,7 +90,8 @@ internal val GalleryCardRadius = 10.dp
 internal fun RailHeading(title: String, margin: Dp) {
     Text(title, Modifier.padding(start = margin).height(24.dp),
         color = Color(0xFFF1F4F7), style = MaterialTheme.typography.titleMedium,
-        fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium)
+        fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

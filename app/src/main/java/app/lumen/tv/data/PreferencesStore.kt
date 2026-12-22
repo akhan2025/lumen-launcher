@@ -11,6 +11,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.lumen.tv.domain.HomePreset
+import app.lumen.tv.domain.AmbientPreferenceEdit
+import app.lumen.tv.domain.AmbientPreferences
+import app.lumen.tv.domain.withAmbientEdit
 import app.lumen.tv.domain.AppCollection
 import app.lumen.tv.domain.CollectionEdit
 import app.lumen.tv.domain.ReorderDirection
@@ -37,6 +40,9 @@ private val Rotation = stringPreferencesKey("wallpaper_rotation")
 private val WallpaperRevision = longPreferencesKey("wallpaper_selection_revision")
 private val OnlineArtwork = booleanPreferencesKey("online_artwork")
 private val Preset = stringPreferencesKey("home_preset")
+private val AmbientCategory = stringPreferencesKey("ambient_category")
+private val AmbientOrder = stringPreferencesKey("ambient_order")
+private val AmbientInterval = stringPreferencesKey("ambient_interval")
 private val DefaultAppDeclutterApplied = booleanPreferencesKey("default_apps_decluttered")
 
 private object DefaultAppDeclutterMigration : DataMigration<Preferences> {
@@ -89,6 +95,8 @@ class PreferencesStore(context: Context) {
     suspend fun editCollection(change: CollectionEdit, availableIds: Set<String>) =
         update { it.withCollectionEdit(change, availableIds) }
 
+    suspend fun editAmbient(change: AmbientPreferenceEdit) = update { it.withAmbientEdit(change) }
+
     suspend fun setWallpaper(choice: WallpaperChoice) = update { it.withWallpaper(choice) }
     suspend fun setWallpaperRotation(rotation: WallpaperRotation) = update { it.withWallpaperRotation(rotation) }
     suspend fun setOnlineArtwork(enabled: Boolean) = update { it.copy(onlineArtwork = enabled) }
@@ -102,6 +110,9 @@ class PreferencesStore(context: Context) {
             if (favorites == null) stored.remove(FavoriteApps)
             else stored[FavoriteApps] = JSONArray(favorites).toString()
             stored[Collections] = encodeCollections(updated.collections)
+            stored[AmbientCategory] = updated.ambient.category.id
+            stored[AmbientOrder] = updated.ambient.order.id
+            stored[AmbientInterval] = updated.ambient.interval.id
             stored[HiddenApps] = updated.hidden
             stored[Wallpaper] = updated.wallpaper.id
             stored[Rotation] = updated.wallpaperRotation.id
@@ -126,6 +137,7 @@ private fun Preferences.toLaunchPreferences(): LaunchPreferences {
         wallpaperSelectionRevision = this[WallpaperRevision] ?: 0L,
         homePreset = HomePreset.fromId(this[Preset]),
         collections = decodeCollections(this[Collections]),
+        ambient = AmbientPreferences.fromIds(this[AmbientCategory], this[AmbientOrder], this[AmbientInterval]),
     )
 }
 
@@ -147,7 +159,7 @@ private fun decodeAppIds(value: String?): List<String>? {
 internal fun encodeCollections(collections: List<AppCollection>): String =
     JSONArray(normalizeCollections(collections).map { collection ->
         JSONObject().put("id", collection.id).put("name", collection.name)
-            .put("apps", JSONArray(collection.appIds))
+            .put("apps", JSONArray(collection.appIds)).put("showOnHome", collection.showOnHome)
     }).toString()
 
 internal fun decodeCollections(value: String?): List<AppCollection> {
@@ -160,7 +172,8 @@ internal fun decodeCollections(value: String?): List<AppCollection> {
             val name = item.opt("name") as? String ?: return@mapNotNull null
             val apps = item.optJSONArray("apps")
             AppCollection(id, name, if (apps == null) emptyList() else
-                (0 until apps.length()).mapNotNull { apps.opt(it) as? String })
+                (0 until apps.length()).mapNotNull { apps.opt(it) as? String },
+                showOnHome = item.opt("showOnHome") == true)
         })
     } catch (_: JSONException) {
         emptyList()

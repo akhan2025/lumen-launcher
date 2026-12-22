@@ -74,6 +74,10 @@ class HomeScreenTest {
             calls += "reset-favorites"
             state.value = state.value.copy(prefs = state.value.prefs.copy(favorites = null))
         }
+        override fun editAmbient(change: AmbientPreferenceEdit) {
+            val old = state.value
+            state.value = old.copy(prefs = old.prefs.withAmbientEdit(change))
+        }
         override fun setWallpaper(choice: WallpaperChoice) {
             calls += "wallpaper:" + choice.id
             val prefs = state.value.prefs
@@ -904,6 +908,168 @@ class HomeScreenTest {
         tile("Beta").assertIsFocused()
     }
 
+    @Test fun contextualShelvesKeepIndependentRemoteFocusAcrossAllPresets() {
+        state.value = state.value.copy(programs = emptyList(), prefs = state.value.prefs.copy(
+            favorites = listOf(alpha.id, beta.id),
+            collections = listOf(
+                AppCollection("film", "Film", listOf(beta.id, alpha.id), showOnHome = true),
+                AppCollection("music", "Music", listOf(beta.id, alpha.id), showOnHome = true),
+                AppCollection("disabled", "Disabled", listOf(alpha.id)),
+                AppCollection("missing", "Unavailable", listOf("missing"), showOnHome = true),
+            ),
+        ))
+        start()
+        for (preset in HomePreset.values()) {
+            ui.runOnIdle { state.value = state.value.copy(prefs = state.value.prefs.copy(homePreset = preset)) }
+            tile("Alpha").assertIsFocused()
+            val header = tile("Settings").fetchSemanticsNode().boundsInRoot
+            key(Key.DirectionDown)
+            tile("Beta in Film").assertIsFocused().assertIsDisplayed()
+            key(Key.DirectionRight)
+            tile("Alpha in Film").assertIsFocused()
+            key(Key.DirectionDown)
+            tile("Beta in Music").assertIsFocused().assertIsDisplayed()
+            key(Key.DirectionRight)
+            tile("Alpha in Music").assertIsFocused()
+            key(Key.DirectionUp)
+            tile("Alpha in Film").assertIsFocused()
+            key(Key.DirectionRight)
+            tile("Open collection: Film").assertIsFocused().assertIsDisplayed()
+            key(Key.DirectionCenter)
+            awaitDialogFocus("Beta")
+            back()
+            tile("Open collection: Film").assertIsFocused()
+            key(Key.DirectionLeft)
+            tile("Alpha in Film").assertIsFocused()
+            key(Key.DirectionDown)
+            tile("Alpha in Music").assertIsFocused()
+            assertEquals(header, tile("Settings").fetchSemanticsNode().boundsInRoot)
+            tile("Alpha in Disabled").assertDoesNotExist()
+            tile("Open collection: Unavailable").assertDoesNotExist()
+            ui.runOnIdle { reset.intValue++ }
+            tile("Alpha").assertIsFocused()
+        }
+        key(Key.DirectionDown)
+        tile("Beta in Film").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.runOnIdle { assertEquals(listOf(beta.id), calls) }
+        // The focused app disappears from just this collection, not from Favorites
+        // or the second shelf. Recover to a valid sibling in the invoking shelf.
+        tile("Beta in Film").performSemanticsAction(SemanticsActions.OnLongClick)
+        ui.onNode(hasContentDescription("Remove from collection") and hasAnyAncestor(isDialog()))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        tile("Alpha in Film").assertIsFocused()
+        assertEquals(listOf(alpha.id), state.value.prefs.collections.first().appIds)
+        key(Key.DirectionDown)
+        tile("Beta in Music").assertIsFocused()
+    }
+
+    @Test fun lowerFocusedRowRemainsVisibleAfterContextualShelfChanges() {
+        state.value = state.value.copy(programs = emptyList(), prefs = state.value.prefs.copy(
+            favorites = listOf(alpha.id, beta.id),
+            collections = listOf(
+                AppCollection("film", "Film", listOf(alpha.id)),
+                AppCollection("music", "Music", listOf(beta.id)),
+            ),
+        ))
+        start()
+        repeat(6) {
+            if (ui.onAllNodes(hasContentDescription("Game console") and isFocused())
+                    .fetchSemanticsNodes().isEmpty()) key(Key.DirectionDown)
+        }
+        tile("Game console").assertIsFocused().assertIsDisplayed()
+        val header = tile("Settings").fetchSemanticsNode().boundsInRoot
+        ui.runOnIdle {
+            state.value = state.value.copy(prefs = state.value.prefs.copy(
+                collections = state.value.prefs.collections.map { it.copy(showOnHome = true) },
+            ))
+        }
+        tile("Game console").assertIsFocused().assertIsDisplayed()
+        assertEquals(header, tile("Settings").fetchSemanticsNode().boundsInRoot)
+        ui.runOnIdle {
+            state.value = state.value.copy(prefs = state.value.prefs.copy(
+                collections = state.value.prefs.collections.map { it.copy(showOnHome = false) },
+            ))
+        }
+        tile("Game console").assertIsFocused().assertIsDisplayed()
+        assertEquals(header, tile("Settings").fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test fun remoteEnablesCollectionAndMovesItsHomeShelfEarlier() {
+        state.value = state.value.copy(programs = emptyList(), prefs = state.value.prefs.copy(
+            favorites = listOf(alpha.id, beta.id),
+            collections = listOf(
+                AppCollection("film", "Film", listOf(alpha.id), showOnHome = true),
+                AppCollection("music", "Music", listOf(beta.id)),
+            ),
+        ))
+        start()
+        openCollectionsViaAllApps()
+        awaitDialogFocus("Film")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        awaitDialogFocus("Music")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Beta")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+        awaitDialogFocus("Manage")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Choose apps")
+        repeat(3) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+        awaitDialogFocus("Show on Home")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Hide from Home")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        awaitDialogFocus("Home shelf order")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Move earlier")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.runOnIdle { assertEquals(listOf("music", "film"), state.value.prefs.collections.map { it.id }) }
+        // The same focused control remains present after reaching the boundary.
+        // An additional OK is a no-op, while Down reaches the reverse action.
+        awaitDialogFocus("Move earlier")
+        ui.onNode(hasText("Already first") and hasAnyAncestor(isDialog()), useUnmergedTree = true).assertIsDisplayed()
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.runOnIdle { assertEquals(listOf("music", "film"), state.value.prefs.collections.map { it.id }) }
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        awaitDialogFocus("Move later")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.runOnIdle { assertEquals(listOf("film", "music"), state.value.prefs.collections.map { it.id }) }
+        awaitDialogFocus("Move later")
+        ui.onNode(hasText("Already last") and hasAnyAncestor(isDialog()), useUnmergedTree = true).assertIsDisplayed()
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+        awaitDialogFocus("Move earlier")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.runOnIdle { assertEquals(listOf("music", "film"), state.value.prefs.collections.map { it.id }) }
+        back(); back(); back(); back()
+        awaitDialogFocus("Collections")
+        back()
+        tile("All apps").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Beta in Music").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Alpha in Film").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("Beta in Music").assertIsFocused()
+        key(Key.DirectionRight)
+        tile("Open collection: Music").assertIsFocused()
+        key(Key.DirectionCenter)
+        awaitDialogFocus("Beta")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+        awaitDialogFocus("Manage")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Choose apps")
+        repeat(3) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+        awaitDialogFocus("Hide from Home")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Show on Home")
+        back(); back()
+        tile("Beta in Music").assertDoesNotExist()
+        tile("Alpha").assertIsFocused()
+        assertEquals(listOf(false, true), state.value.prefs.collections.map { it.showOnHome })
+        key(Key.DirectionDown)
+        tile("Alpha in Film").assertIsFocused()
+    }
+
     @Test fun captureNativeCollectionsReview() {
         state.value = state.value.copy(prefs = state.value.prefs.copy(collections = listOf(
             AppCollection("demo-film", "Film night", listOf("a", "b")),
@@ -964,6 +1130,18 @@ class HomeScreenTest {
         key(Key.DirectionLeft)
         tile("Home").assertIsFocused()
         capture("06-essential-sidebar")
+        // A separate synthetic Home shelf fixture, after the original comparison.
+        ui.runOnIdle {
+            state.value = state.value.copy(programs = emptyList(), prefs = state.value.prefs.copy(
+                homePreset = HomePreset.Gallery,
+                collections = listOf(AppCollection("review-shelf", "Evening collection",
+                    listOf(apps[1].id, apps[3].id, apps[4].id), showOnHome = true)),
+            ))
+        }
+        tile("Video").assertIsFocused()
+        key(Key.DirectionDown)
+        tile("Music in Evening collection").assertIsFocused().assertIsDisplayed()
+        capture("08-contextual-gallery")
     }
 
     @Test fun ambientGalleryFromQuickAccessAndScenesRestoresFocusWithoutChangingWallpaper() {
@@ -971,9 +1149,10 @@ class HomeScreenTest {
         // Review captures must never include someone's pre-existing photo pack.
         org.junit.Assume.assumeTrue(WallpaperChoice.values().mapNotNull { it.filePath }
             .none { File(root, it).exists() })
+        org.junit.Assume.assumeTrue(!File(root, "wallpapers/monet.credit.txt").exists())
         val created = mutableListOf<File>()
         try {
-            listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast).forEachIndexed { index, choice ->
+            listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast, WallpaperChoice.Monet).forEachIndexed { index, choice ->
                 val photo = File(root, requireNotNull(choice.filePath))
                 requireNotNull(photo.parentFile).mkdirs()
                 created += photo
@@ -1011,6 +1190,19 @@ class HomeScreenTest {
             key(Key.DirectionRight)
             tile("Ambient gallery").assertIsFocused()
             key(Key.DirectionCenter)
+            awaitDialogFocus("All")
+            ui.onNodeWithText("3 installed photos").assertIsDisplayed()
+            if (credit in created) {
+                val output = File(root, "lumen-native-review").apply { mkdirs() }
+                val image = ui.onNode(isDialog()).captureToImage().asAndroidBitmap()
+                File(output, "08-ambient-library.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            awaitDialogFocus("Landscapes")
+            ui.onNodeWithText("2 installed photos").assertIsDisplayed()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
             fun awaitPhoto(title: String) {
                 ui.waitUntil(timeoutMillis = 5_000) {
                     ui.onAllNodes(hasTestTag("ambient-title") and hasText(title)).fetchSemanticsNodes().isNotEmpty() &&
@@ -1035,6 +1227,51 @@ class HomeScreenTest {
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
             ui.onNodeWithText("Paused", substring = true).assertIsDisplayed()
             back()
+            awaitDialogFocus("Landscapes")
+            assertEquals(AmbientCategory.Landscapes, state.value.prefs.ambient.category)
+
+            // Choose persistent playback preferences with the remote, then
+            // browse a different local category. The exhibit remains manual.
+            repeat(4) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+            awaitDialogFocus("Playback: Ordered")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Ordered")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            awaitDialogFocus("Shuffle")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Landscapes")
+            repeat(5) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+            awaitDialogFocus("Duration: 1 minute")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("1 minute")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+            awaitDialogFocus("30 seconds")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Landscapes")
+            if (credit in created) {
+                repeat(4) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+                awaitDialogFocus("Playback: Shuffle")
+                val output = File(root, "lumen-native-review")
+                val image = ui.onNode(isDialog()).captureToImage().asAndroidBitmap()
+                File(output, "09-ambient-playback-controls.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+                dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+                awaitDialogFocus("Fine Art")
+            } else {
+                repeat(3) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+                awaitDialogFocus("Fine Art")
+            }
+            ui.onNodeWithText("1 installed photo").assertIsDisplayed()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitPhoto("Water Lilies")
+            ui.onNodeWithText("Claude Monet").assertIsDisplayed()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            ui.onNodeWithTag("ambient-surface").assert(
+                SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Rotation paused"))
+            back()
+            awaitDialogFocus("Fine Art")
+            back()
             tile("Ambient gallery").assertIsFocused().assertIsDisplayed()
             key(Key.DirectionUp)
             tile("Scene: Matterhorn at twilight").assertIsFocused()
@@ -1044,6 +1281,8 @@ class HomeScreenTest {
             tile("Scene: Matterhorn at twilight").assertIsFocused()
             ui.runOnIdle {
                 assertEquals(WallpaperChoice.Gradient, state.value.prefs.wallpaper)
+                assertEquals(AmbientPreferences(AmbientCategory.FineArt, AmbientOrder.Shuffle,
+                    AmbientInterval.ThirtySeconds), state.value.prefs.ambient)
                 assertEquals(emptyList<String>(), calls)
             }
         } finally {
@@ -1076,10 +1315,17 @@ class HomeScreenTest {
         }
         ui.onNode(hasContentDescription("Ambient gallery") and isFocused()).assertIsFocused()
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("All")
+        repeat(2) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+        awaitDialogFocus("Wildlife")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
         ui.waitUntil(timeoutMillis = 5_000) {
             ui.onAllNodes(hasText("No photos available")).fetchSemanticsNodes().isNotEmpty() &&
                 ui.onAllNodes(hasTestTag("ambient-surface") and isFocused()).fetchSemanticsNodes().isNotEmpty()
         }
+        ui.onNodeWithText("No local photos in Wildlife.", substring = true).assertIsDisplayed()
+        back()
+        awaitDialogFocus("Wildlife")
         back()
         tile("Settings").assertIsFocused()
         ui.runOnIdle { assertEquals(emptyList<String>(), calls) }

@@ -29,6 +29,8 @@ jobs:
         run: |
           for script in scripts/*.sh scripts/tests/*.sh; do bash -n "$script"; done
           bash scripts/tests/test-launcher.sh
+      - name: Validate offline wallpaper pack tooling
+        run: python3 -m unittest discover -s scripts/tests -p test_wallpaper_pack.py
       - name: Check source manifest
         run: |
           python3 scripts/tests/verify_manifest.py --source-only app/src/main/AndroidManifest.xml

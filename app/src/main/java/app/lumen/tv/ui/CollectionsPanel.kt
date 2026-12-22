@@ -11,6 +11,7 @@ private sealed interface CollectionScreen {
     object Library : CollectionScreen
     data class View(val id: String, val initialAppId: String? = null, val focusManage: Boolean = false) : CollectionScreen
     data class Manage(val id: String) : CollectionScreen
+    data class ShelfOrder(val id: String) : CollectionScreen
     data class Members(val id: String) : CollectionScreen
     data class Member(val id: String, val appId: String) : CollectionScreen
     data class Name(val id: String? = null) : CollectionScreen
@@ -28,26 +29,35 @@ internal fun CollectionsPanel(
     actions: HomeActions,
     onLaunch: (AppTile) -> Unit,
     onClose: () -> Unit,
+    initialCollectionId: String? = null,
 ) {
-    var screen by remember { mutableStateOf<CollectionScreen>(CollectionScreen.Library) }
+    var screen by remember(initialCollectionId) {
+        mutableStateOf<CollectionScreen>(initialCollectionId?.let { CollectionScreen.View(it) } ?: CollectionScreen.Library)
+    }
+    var directEntry by remember(initialCollectionId) { mutableStateOf(initialCollectionId != null) }
     val collections = state.prefs.collections
+    val enabledShelves = remember(collections) { collections.filter { it.showOnHome } }
     val orderedFavorites = remember(state.apps, state.prefs) { favoriteApps(state) }
     val favorites = remember(orderedFavorites) { orderedFavorites.mapTo(HashSet()) { it.id } }
     val available = remember(state.apps) {
         state.apps.sortedWith(compareBy<AppTile> { it.label.lowercase(Locale.ROOT) }.thenBy { it.id })
     }
     fun find(id: String) = collections.firstOrNull { it.id == id }
-    fun library() { screen = CollectionScreen.Library }
+    fun library() {
+        directEntry = false
+        screen = CollectionScreen.Library
+    }
     fun view(id: String, initialAppId: String? = null, manage: Boolean = false) {
         screen = CollectionScreen.View(id, initialAppId, manage)
     }
     fun manage(id: String) { screen = CollectionScreen.Manage(id) }
-    fun missing() { library() }
+    fun missing() { if (directEntry) onClose() else library() }
     fun back() {
         when (val current = screen) {
             CollectionScreen.Library -> onClose()
-            is CollectionScreen.View -> library()
+            is CollectionScreen.View -> if (directEntry) onClose() else library()
             is CollectionScreen.Manage -> view(current.id, manage = true)
+            is CollectionScreen.ShelfOrder -> manage(current.id)
             is CollectionScreen.Members, is CollectionScreen.Delete, is CollectionScreen.ClearUnavailable -> {
                 val id = when (current) {
                     is CollectionScreen.Members -> current.id
@@ -71,8 +81,11 @@ internal fun CollectionsPanel(
             "Collections", "Personal app groups, shared across all Home layouts.",
             collections.map { collection ->
                 val count = collectionApps(collection, state.apps).size
+                val status = if (collection.showOnHome) {
+                    if (count == 0) " · On Home when available" else " · On Home"
+                } else ""
                 PanelOption("collection:" + collection.id, collection.name,
-                    secondaryLabel = if (count == 1) "1 app" else "$count apps") { view(collection.id) }
+                    secondaryLabel = (if (count == 1) "1 app" else "$count apps") + status) { view(collection.id) }
             } + (if (collections.size < MaxCollections) listOf(
                 PanelOption("new", "New collection", secondaryLabel = "Create a named app group") {
                     screen = CollectionScreen.Name()
@@ -100,17 +113,74 @@ internal fun CollectionsPanel(
         is CollectionScreen.Manage -> {
             val collection = find(current.id)
             if (collection == null) MissingCollectionPanel(::missing) else {
-                val missingCount = collection.appIds.size - collectionApps(collection, state.apps).size
-                ModalPanel(collection.name, "Manage collection", listOf(
-                    PanelOption("members", "Choose apps") { screen = CollectionScreen.Members(collection.id) },
-                    PanelOption("rename", "Rename collection") { screen = CollectionScreen.Name(collection.id) },
-                    PanelOption("delete", "Delete collection") { screen = CollectionScreen.Delete(collection.id) },
-                ) + (if (missingCount > 0) listOf(
-                    PanelOption("unavailable", "Remove unavailable apps ($missingCount)",
-                        secondaryLabel = "Hidden or uninstalled apps are otherwise kept") {
-                        screen = CollectionScreen.ClearUnavailable(collection.id)
+                val visibleCount = collectionApps(collection, state.apps).size
+                val missingCount = collection.appIds.size - visibleCount
+                val shelfPosition = enabledShelves.indexOfFirst { it.id == collection.id }
+                val options = buildList {
+                    add(PanelOption("members", "Choose apps") { screen = CollectionScreen.Members(collection.id) })
+                    add(PanelOption("rename", "Rename collection") { screen = CollectionScreen.Name(collection.id) })
+                    add(PanelOption("delete", "Delete collection") { screen = CollectionScreen.Delete(collection.id) })
+                    if (collection.showOnHome) {
+                        add(PanelOption("home-visibility", "Hide from Home",
+                            secondaryLabel = "Collection and apps remain in the library") {
+                            actions.editCollection(CollectionEdit.SetShowOnHome(collection.id, false))
+                        })
+                        add(PanelOption("shelf-order", "Home shelf order",
+                            secondaryLabel = "Position ${shelfPosition + 1} of ${enabledShelves.size}") {
+                            screen = CollectionScreen.ShelfOrder(collection.id)
+                        })
+                    } else if (enabledShelves.size < MaxHomeCollectionShelves) {
+                        add(PanelOption("home-visibility", "Show on Home",
+                            secondaryLabel = if (visibleCount == 0) "Appears when this group has visible apps"
+                                else "Show this shelf on all Home layouts") {
+                            actions.editCollection(CollectionEdit.SetShowOnHome(collection.id, true))
+                        })
+                    } else {
+                        add(PanelOption("home-limit", "Home shelves full",
+                            secondaryLabel = "Hide another shelf first · Open all collections") { library() })
                     }
-                ) else emptyList()) + backOption, ::back)
+                    if (missingCount > 0) add(
+                        PanelOption("unavailable", "Remove unavailable apps ($missingCount)",
+                            secondaryLabel = "Hidden or uninstalled apps are otherwise kept") {
+                            screen = CollectionScreen.ClearUnavailable(collection.id)
+                        }
+                    )
+                    if (directEntry) add(PanelOption("all-collections", "All collections", ::library))
+                    add(backOption)
+                }
+                ModalPanel(collection.name, "Manage collection · ${enabledShelves.size}/$MaxHomeCollectionShelves Home shelves enabled.",
+                    options, ::back)
+            }
+        }
+        is CollectionScreen.ShelfOrder -> {
+            val collection = find(current.id)
+            val index = enabledShelves.indexOfFirst { it.id == current.id }
+            if (collection == null || index < 0) {
+                ModalPanel("Home shelf order", "Show this collection on Home before changing its shelf order.",
+                    listOf(backOption), ::back)
+            } else {
+                val boundary = when {
+                    enabledShelves.size == 1 -> "Only enabled shelf."
+                    index == 0 -> "First enabled shelf."
+                    index == enabledShelves.lastIndex -> "Last enabled shelf."
+                    else -> "Move earlier or later."
+                }
+                ModalPanel("Home shelf order",
+                    "${collection.name} · Position ${index + 1} of ${enabledShelves.size}. $boundary",
+                    // Keep both control identities attached when reaching a boundary.
+                    // Removing the focused move from a live LazyColumn can let
+                    // native focus jump to Back instead of the other direction.
+                    listOf(
+                        PanelOption("earlier", "Move earlier",
+                            secondaryLabel = if (index == 0) "Already first" else "Move up one shelf") {
+                            if (index > 0) actions.editCollection(CollectionEdit.MoveShelf(collection.id, ReorderDirection.Earlier))
+                        },
+                        PanelOption("later", "Move later",
+                            secondaryLabel = if (index == enabledShelves.lastIndex) "Already last" else "Move down one shelf") {
+                            if (index < enabledShelves.lastIndex) actions.editCollection(CollectionEdit.MoveShelf(collection.id, ReorderDirection.Later))
+                        },
+                        backOption,
+                    ), ::back)
             }
         }
         is CollectionScreen.Members -> {

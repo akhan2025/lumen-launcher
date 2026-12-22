@@ -3,13 +3,32 @@ package app.lumen.tv.domain
 import java.util.Locale
 
 /** Collections are ordered local references, independent of app ranking and presets. */
-data class AppCollection(val id: String, val name: String, val appIds: List<String> = emptyList())
+data class AppCollection(
+    val id: String,
+    val name: String,
+    val appIds: List<String> = emptyList(),
+    val showOnHome: Boolean = false,
+)
 
 enum class ReorderDirection(val offset: Int) { Earlier(-1), Later(1) }
 
 const val MaxCollections = 24
 const val MaxCollectionName = 32
 const val MaxCollectionMembers = 256
+const val MaxHomeCollectionShelves = 4
+const val MaxHomeShelfApps = 12
+
+/** Bounded, ordered Home preview. Open collection exposes the remaining members. */
+internal data class HomeCollectionShelf(val id: String, val name: String, val apps: List<AppTile>, val totalApps: Int)
+
+internal fun homeCollectionShelves(apps: List<AppTile>, prefs: LaunchPreferences): List<HomeCollectionShelf> {
+    val visible = apps.filterNot { it.id in prefs.hidden }.associateBy { it.id }
+    return prefs.collections.asSequence().filter { it.showOnHome }.take(MaxHomeCollectionShelves).mapNotNull { collection ->
+        val members = collection.appIds.distinct().mapNotNull(visible::get)
+        if (members.isEmpty()) null
+        else HomeCollectionShelf(collection.id, collection.name, members.take(MaxHomeShelfApps), members.size)
+    }.toList()
+}
 
 sealed interface CollectionEdit {
     data class Create(val id: String, val name: String) : CollectionEdit
@@ -18,6 +37,8 @@ sealed interface CollectionEdit {
     data class Membership(val id: String, val appId: String, val included: Boolean) : CollectionEdit
     data class Move(val id: String, val appId: String, val direction: ReorderDirection) : CollectionEdit
     data class ResetUnavailable(val id: String) : CollectionEdit
+    data class SetShowOnHome(val id: String, val enabled: Boolean) : CollectionEdit
+    data class MoveShelf(val id: String, val direction: ReorderDirection) : CollectionEdit
 }
 
 fun collectionNameError(name: String, collections: List<AppCollection>, excludeId: String? = null): String? {
@@ -45,13 +66,16 @@ fun reorderVisible(ids: List<String>, id: String, direction: ReorderDirection, v
 fun normalizeCollections(collections: List<AppCollection>): List<AppCollection> {
     val ids = HashSet<String>()
     val names = HashSet<String>()
+    var enabledShelves = 0
     return collections.asSequence().filter { collection ->
         val name = collection.name.trim()
         collection.id.isNotBlank() && name.isNotBlank() && name.length <= MaxCollectionName &&
             collection.id !in ids && name.lowercase(Locale.ROOT) !in names &&
             ids.add(collection.id) && names.add(name.lowercase(Locale.ROOT))
     }.take(MaxCollections).map { collection ->
-        collection.copy(name = collection.name.trim(),
+        val show = collection.showOnHome && enabledShelves < MaxHomeCollectionShelves
+        if (show) enabledShelves++
+        collection.copy(name = collection.name.trim(), showOnHome = show,
             appIds = collection.appIds.filter { it.isNotBlank() }.distinct().take(MaxCollectionMembers))
     }.toList()
 }
@@ -89,6 +113,19 @@ fun LaunchPreferences.withCollectionEdit(edit: CollectionEdit, availableIds: Set
                 appIds = reorderVisible(collection.appIds, edit.appId, edit.direction, visible))
         }
         is CollectionEdit.ResetUnavailable -> current.map { if (it.id != edit.id) it else it.copy(appIds = it.appIds.filter { id -> id in visible }) }
+        is CollectionEdit.SetShowOnHome -> {
+            val atLimit = current.count { it.showOnHome } >= MaxHomeCollectionShelves
+            current.map { collection ->
+                if (collection.id != edit.id || (edit.enabled && atLimit && !collection.showOnHome)) collection
+                else collection.copy(showOnHome = edit.enabled)
+            }
+        }
+        is CollectionEdit.MoveShelf -> {
+            val enabled = current.filter { it.showOnHome }.mapTo(HashSet()) { it.id }
+            val byId = current.associateBy { it.id }
+            val order = reorderVisible(current.map { it.id }, edit.id, edit.direction, enabled)
+            order.mapNotNull(byId::get)
+        }
     }
     return if (next == collections) this else copy(collections = next)
 }

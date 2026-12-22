@@ -76,6 +76,7 @@ class BenchmarkActivity : ComponentActivity() {
         override fun setFavorite(id: String, favorite: Boolean) = Unit
         override fun resetFavorites() = Unit
         // COLLECTION_ACTIONS
+        // AMBIENT_ACTIONS
         override fun setWallpaper(choice: WallpaperChoice) {
             // TIMING_REQUEST
             state.value = state.value.let { it.copy(prefs = it.prefs.copy(

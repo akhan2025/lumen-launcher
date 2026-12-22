@@ -46,11 +46,11 @@ import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 private sealed class Panel {
-    data class App(val tile: AppTile, val fromGrid: Boolean = false) : Panel()
+    data class App(val tile: AppTile, val fromGrid: Boolean = false, val collectionId: String? = null) : Panel()
     data class AllApps(val initialAppId: String? = null, val focusCollections: Boolean = false) : Panel()
-    data class Collections(val fromGrid: Boolean = false) : Panel()
+    data class Collections(val fromGrid: Boolean = false, val initialCollectionId: String? = null) : Panel()
     data class ProgramDetails(val id: Long) : Panel()
-    data class Ambient(val start: WallpaperChoice) : Panel()
+    data class Ambient(val start: WallpaperChoice? = null) : Panel()
     object Preset : Panel()
     object EmptyWatchNext : Panel()
     object Settings : Panel()
@@ -131,6 +131,14 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
     val favorites = remember(state.apps, state.prefs) { favoriteApps(state) }
     val favoriteIds = remember(favorites) { favorites.mapTo(mutableSetOf()) { it.id } }
     val moreApps = remember(state.apps, favoriteIds) { state.apps.filterNot { it.id in favoriteIds } }
+    val collectionShelves = remember(state.apps, state.prefs.collections, state.prefs.hidden) {
+        homeCollectionShelves(state.apps, state.prefs)
+    }
+    val shelvesById = remember(collectionShelves) { collectionShelves.associateBy { it.id } }
+    val collectionLists = collectionShelves.map { shelf -> key(shelf.id) { rememberLazyListState() } }
+    val collectionListsById = remember(collectionShelves, collectionLists) {
+        collectionShelves.map { it.id }.zip(collectionLists).toMap()
+    }
     val galleryContext = LocalContext.current.applicationContext
     var scenes by remember(galleryContext) { mutableStateOf<List<WallpaperChoice>>(emptyList()) }
     // The user may seed an optional photo pack while Home is off-screen.
@@ -141,8 +149,8 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
         }
     }
     val featured = remember(state.programs) { featuredProgram(state) }
-    val rows = remember(preset, favorites, state.programs, scenes, moreApps, state.inputs) {
-        homeRows(preset, favorites, state.programs, scenes, moreApps, state.inputs)
+    val rows = remember(preset, favorites, state.programs, scenes, moreApps, state.inputs, collectionShelves) {
+        homeRows(preset, favorites, state.programs, scenes, moreApps, state.inputs, collectionShelves)
     }
     val targetList = remember(rows) { rows.flatMap { it.targets } }
     val targetRequesters = targetList.map { key(it) { remember { FocusRequester() } } }
@@ -155,6 +163,7 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
         HomeSection.Scenes -> sceneList
         HomeSection.Explore -> exploreList
         HomeSection.Quick -> quickList
+        is HomeSection.Collection -> collectionListsById[section.id]
         else -> null
     }
     // The measured section heights include their preceding spacing. They
@@ -197,6 +206,18 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
     val windowInfo = LocalWindowInfo.current
     val windowFocused = windowInfo.isWindowFocused
 
+    fun recoverFocus(target: FocusTarget): FocusTarget {
+        if (target in requesters) return target
+        val collectionId = when (target) {
+            is FocusTarget.CollectionApp -> target.collectionId
+            is FocusTarget.CollectionOpen -> target.collectionId
+            else -> null
+        }
+        return collectionId?.let { id ->
+            rows.firstOrNull { it.section == HomeSection.Collection(id) }?.targets?.firstOrNull()
+        } ?: first
+    }
+
     fun openPanel(next: Panel) {
         followFirstApp = false
         panel = next
@@ -207,14 +228,18 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
         // Give Home wallpaper rotation a fresh idle window on return.
         if (panel is Panel.Ambient) lastInteractionAtMillis.longValue = SystemClock.elapsedRealtime()
         panel = null
-        restore = focused.takeIf { it in requesters } ?: first
+        restore = recoverFocus(focused)
     }
     fun closePanel() {
         when (val current = panel) {
             Panel.Wallpaper -> if (focused == FocusTarget.QuickWallpaper || focused == FocusTarget.ScenePicker) dismiss() else panel = Panel.Settings
             Panel.HiddenApps, Panel.Rotation, Panel.Preset, Panel.DeviceControls -> panel = Panel.Settings
             Panel.DeviceInfo -> panel = Panel.DeviceControls
-            is Panel.Collections -> panel = if (current.fromGrid) Panel.AllApps(focusCollections = true) else Panel.Settings
+            is Panel.Collections -> when {
+                current.initialCollectionId != null -> dismiss()
+                current.fromGrid -> panel = Panel.AllApps(focusCollections = true)
+                else -> panel = Panel.Settings
+            }
             is Panel.App -> if (current.fromGrid) panel = Panel.AllApps(current.tile.id) else dismiss()
             else -> dismiss()
         }
@@ -226,7 +251,11 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
             panel = Panel.AllApps(app.tile.id)
         } else {
             panel = null
-            restore = favorites.firstOrNull { it.id != app.tile.id }
+            val survivingCollectionApp = app.collectionId?.let { id ->
+                shelvesById[id]?.apps?.firstOrNull { it.id != app.tile.id }
+                    ?.let { FocusTarget.CollectionApp(id, it.id) }
+            }
+            restore = survivingCollectionApp ?: favorites.firstOrNull { it.id != app.tile.id }
                 ?.let { FocusTarget.App(it.id) } ?: FocusTarget.AllApps
         }
     }
@@ -250,7 +279,17 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
         suppressSelect = false
     }
     LaunchedEffect(targetList) {
-        if (focused !in requesters && panel == null) restore = first
+        if (panel == null) {
+            if (focused !in requesters) restore = recoverFocus(focused)
+            else if (!followFirstApp && restore == null &&
+                rowFor(focused)?.section?.let { it != HomeSection.Header && it != HomeSection.Sidebar } == true) {
+                // Inserting, moving or removing a collection can shift any
+                // lower scrollable row while the focused tile survives.
+                // Re-reveal through the same minimum-distance path; a wholly
+                // visible tile still needs no page movement.
+                restore = focused
+            }
+        }
     }
     val homeTarget = first.takeIf { followFirstApp && state.loaded }
     LaunchedEffect(homeResetToken, homeTarget, restore, targetList, panel, windowFocused, state.loaded, focusMismatch) {
@@ -264,7 +303,7 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
             }
         }
         val wanted = restore ?: homeTarget ?: focused.takeIf { actualFocus != focused } ?: return@LaunchedEffect
-        val target = wanted.takeIf { it in requesters } ?: first
+        val target = recoverFocus(wanted)
         focused = target
         rowFor(target)?.let { rowHistory[it.section] = target }
         val navigationAtRequest = navigationEpoch
@@ -558,6 +597,18 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
                                                 allowOnlineArtwork, recordFocused,
                                                 onDetails = { openPanel(Panel.ProgramDetails(it.id)) })
                                         }
+                                        is HomeSection.Collection -> {
+                                            val shelf = shelvesById[row.section.id]
+                                            val list = collectionListsById[row.section.id]
+                                            if (shelf != null && list != null) {
+                                                Column(rowModifier(row.section).padding(top = sectionGap)) {
+                                                    AppRail(shelf.apps, actions, list, appWidth, margin, gap, anchor,
+                                                        recordFocused, { openPanel(Panel.App(it, collectionId = shelf.id)) },
+                                                        { openPanel(Panel.Collections(initialCollectionId = shelf.id)) },
+                                                        collection = shelf)
+                                                }
+                                            }
+                                        }
                                         HomeSection.Scenes -> Column(rowModifier(row.section).padding(top = sectionGap)) {
                                             GalleryScenesRail(scenes, wallpaperState.choice, sceneList, videoWidth, margin, gap,
                                                 anchor, recordFocused, actions::setWallpaper,
@@ -570,7 +621,7 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
                                         HomeSection.Quick -> Column(rowModifier(row.section).padding(top = sectionGap)) {
                                             QuickActionsRail(state.inputs, actions, quickList, appWidth, margin, gap, anchor,
                                                 recordFocused, { openPanel(Panel.Wallpaper) },
-                                                { openPanel(Panel.Ambient(wallpaperState.choice)) })
+                                                { openPanel(Panel.Ambient()) })
                                         }
                                     }
                                 }
@@ -599,11 +650,15 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
             ModalPanel(tile.label, null, listOf(
                 PanelOption("favorite", if (isFavorite) "Remove from Favorites" else "Add to Favorites") {
                     actions.setFavorite(tile.id, !isFavorite)
-                    if (isFavorite) closeAfterRemoval(open) else closePanel()
+                    if (isFavorite && open.collectionId == null) closeAfterRemoval(open) else closePanel()
                 },
                 PanelOption("hide", "Hide") { actions.hide(tile.id); closeAfterRemoval(open) },
-                PanelOption("cancel", "Cancel", ::closePanel),
-            ), ::closePanel)
+            ) + (open.collectionId?.let { id -> listOf(
+                PanelOption("remove-collection", "Remove from collection") {
+                    actions.editCollection(CollectionEdit.Membership(id, tile.id, false))
+                    closeAfterRemoval(open)
+                }
+            ) } ?: emptyList()) + PanelOption("cancel", "Cancel", ::closePanel), ::closePanel)
         }
         is Panel.AllApps -> AllAppsPanel(state.apps, actions, favoriteIds,
             onAppMenu = { openPanel(Panel.App(it, fromGrid = true)) },
@@ -614,8 +669,9 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
             onHeaderAction = { openPanel(Panel.Collections(fromGrid = true)) },
             initialHeaderFocus = open.focusCollections)
         is Panel.Collections -> CollectionsPanel(state, actions,
-            onLaunch = { dismiss(); actions.launchApp(it) }, onClose = ::closePanel)
-        is Panel.Ambient -> AmbientGalleryPanel(open.start, onClose = ::dismiss)
+            onLaunch = { dismiss(); actions.launchApp(it) }, onClose = ::closePanel,
+            initialCollectionId = open.initialCollectionId)
+        is Panel.Ambient -> AmbientExperience(open.start, state.prefs.ambient, actions::editAmbient, onClose = ::dismiss)
         is Panel.ProgramDetails -> {
             val item = state.programs.firstOrNull { it.id == open.id }
             if (item == null) {
@@ -663,7 +719,7 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
                     PanelOption("reset-favorites", "Reset favorites", actions::resetFavorites)) +
                     (if (state.prefs.pinned.isNotEmpty()) listOf(PanelOption("reset-pins", "Reset pins", actions::resetPins)) else emptyList()) +
                     listOf(PanelOption("device-controls", "Device controls") { openPanel(Panel.DeviceControls) },
-                        PanelOption("ambient-gallery", "Ambient gallery") { openPanel(Panel.Ambient(wallpaperState.choice)) },
+                        PanelOption("ambient-gallery", "Ambient gallery") { openPanel(Panel.Ambient()) },
                         PanelOption("collections", "App collections") { openPanel(Panel.Collections()) },
                         PanelOption("close", "Close", ::dismiss)), ::dismiss)
         }
