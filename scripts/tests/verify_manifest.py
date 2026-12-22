@@ -19,6 +19,21 @@ ACCESSIBILITY_METADATA = "android.accessibilityservice"
 REDIRECT_RESOURCE = "@xml/home_redirect_service"
 REDIRECT_XML = Path(__file__).resolve().parents[2] / "app/src/main/res/xml/home_redirect_service.xml"
 
+# Source contract: the launcher currently needs only discovery/usage ordering,
+# the system-program provider and optional HTTPS provider artwork. A new
+# permission or external component requires an intentional policy review.
+SOURCE_PERMISSIONS = {
+    "android.permission.PACKAGE_USAGE_STATS",
+    "android.permission.READ_TV_LISTINGS",
+    "android.permission.INTERNET",
+}
+SOURCE_EXPORTED_COMPONENTS = {
+    ("activity", ".MainActivity"),
+    ("activity", ACTIVITY),
+    ("service", ".service.HomeRedirectService"),
+    ("service", REDIRECT_SERVICE),
+}
+
 
 def names(element, tag):
     return {child.get(ANDROID + "name") for child in element.findall(tag)}
@@ -59,6 +74,20 @@ def verify(manifest, source_only):
         for name in ("allowBackup", "usesCleartextTraffic"):
             if application.get(ANDROID + name) != "false":
                 errors.append("Application android:" + name + " must explicitly be false")
+
+    if source_only:
+        for child in manifest:
+            if child.tag.startswith("uses-permission"):
+                permission = child.get(ANDROID + "name")
+                if child.tag != "uses-permission" or permission not in SOURCE_PERMISSIONS:
+                    errors.append("Unreviewed source permission declaration: " + str(permission))
+        if len(applications) == 1:
+            for component in applications[0]:
+                if component.tag not in {"activity", "activity-alias", "service", "receiver", "provider"}:
+                    continue
+                identity = component.tag, component.get(ANDROID + "name")
+                if identity not in SOURCE_EXPORTED_COMPONENTS and component.get(ANDROID + "exported") != "false":
+                    errors.append("Unreviewed external component declaration: " + str(identity))
 
     activity = next(
         (
