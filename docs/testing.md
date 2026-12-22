@@ -70,3 +70,30 @@ scripts/test-device.sh --build-label 'release-equivalent, COMMIT' --output /path
 ```
 
 Use an optimized build signed with the same key as the installed build. The script sends remote input and records cold launches, memory, and frames. Treat its results as hardware-specific; they are not universal performance guarantees. Never commit its raw device files or logs.
+
+### Comparative layout benchmark
+
+The [Android TV comparative benchmark](../.github/workflows/android-tv-benchmark.yml)
+runs on one disposable 1080p/API 34 Android TV emulator with software GPU rendering.
+It compares the legacy main revision pinned in the workflow against the current
+Gallery, Cinema and Essential layouts, using minified release builds and ART speed
+compilation. The normal launcher activity is unchanged; a synthetic fixture
+activity is injected only into disposable source archives. The signed fixture APKs
+are deliberately not distributed. **Never use this harness on a real television.**
+
+- Five process-cold launches after warm-up (Android's `am start -W TotalTime`,
+  not device boot time or a fully populated UI readiness metric).
+- Three runs each of 32 horizontal keys, 20 vertical keys and four wallpaper
+  selections using identical 16-app, 12-program and 2-JPEG fixture data.
+- Android HWUI frame counts, jank percentage, median per-run frame-time
+  percentiles and settled process PSS. A UI accessibility preflight checks that
+  fixture tiles appear and reports whether keyboard focus is observable.
+- Download `lumen-benchmark-results/results.json` from the workflow artifacts for
+  individual samples and commit identifiers. MainActivity's startup is measured
+  for default settings; fixture cold start includes synthetic image preparation.
+
+The virtual GPU, CI scheduling, simple synthetic images and lack of the Bravia's
+hardware/real providers limit absolute conclusions. Compare relative results on
+the same run; do not treat these numbers as Sony TV performance or a merge gate
+without a subsequent real-device validation. Jank percentage uses total counted
+HWUI frames, not input events; percentiles are not pooled across runs.

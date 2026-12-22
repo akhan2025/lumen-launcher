@@ -1,0 +1,106 @@
+// Used exclusively in temporary CI source trees, never packaged for users.
+package app.lumen.tv
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
+import app.lumen.tv.data.Artwork
+import app.lumen.tv.domain.*
+import app.lumen.tv.ui.HomeScreen
+import app.lumen.tv.ui.LumenTheme
+import java.io.File
+import kotlinx.coroutines.flow.emptyFlow
+
+class BenchmarkActivity : ComponentActivity() {
+    private val apps = List(16) { i -> AppTile("bench-$i", "Bench App %02d".format(i + 1), "fixture.app$i/.Main") }
+    private val programs = List(12) { i ->
+        WatchNextItem(i.toLong(), "fixture.media", "Bench Program %02d".format(i + 1),
+            "Episode ${i+1}", null, 3600000, 1200000, "", (1000-i).toLong())
+    }
+    private val state = mutableStateOf(HomeUiState())
+    private val palette = intArrayOf(0xff365b73.toInt(), 0xff865346.toInt(), 0xff32766a.toInt(),
+        0xff54558b.toInt(), 0xff966e43.toInt(), 0xff6d5264.toInt())
+    private val appArt by lazy {
+        List(6) { i -> Artwork(pattern(384, 216, i), false, null, palette[i]) }
+    }
+    private val programArt by lazy {
+        List(6) { i -> Artwork(pattern(640, 360, i + 2), false, null, palette[i]) }
+    }
+
+    private fun pattern(w: Int, h: Int, index: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(),
+            palette[index % palette.size], palette[(index + 2) % palette.size], Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+        paint.shader = null
+        paint.color = 0x33445566
+        repeat(16) { i -> canvas.drawCircle(w * i / 15f, h * ((i * 7) % 17) / 17f, h * .24f, paint) }
+        return bitmap
+    }
+
+    private fun seedWallpapers() {
+        val root = checkNotNull(getExternalFilesDir(null))
+        for ((i, choice) in listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast).withIndex()) {
+            val file = File(root, checkNotNull(choice.filePath))
+            if (!file.exists()) {
+                file.parentFile?.mkdirs()
+                val image = pattern(1920, 1080, i)
+                file.outputStream().use { check(image.compress(Bitmap.CompressFormat.JPEG, 85, it)) }
+                image.recycle()
+            }
+        }
+    }
+
+    private val actions = object : HomeActions {
+        override val events = emptyFlow<HomeEvent>()
+        override fun launchApp(tile: AppTile) = Unit
+        override fun launchProgram(item: WatchNextItem) = Unit
+        override fun launchHdmi(input: HdmiInput) = Unit
+        override fun pin(id: String) = Unit
+        override fun unpin(id: String) = Unit
+        override fun hide(id: String) = Unit
+        override fun unhide(id: String) = Unit
+        override fun resetPins() = Unit
+        override fun setFavorite(id: String, favorite: Boolean) = Unit
+        override fun resetFavorites() = Unit
+        override fun setWallpaper(choice: WallpaperChoice) {
+            state.value = state.value.let { it.copy(prefs = it.prefs.copy(
+                wallpaper = choice, wallpaperSelectionRevision = it.prefs.wallpaperSelectionRevision + 1)) }
+        }
+        override fun setWallpaperRotation(rotation: WallpaperRotation) = Unit
+        override fun setOnlineArtwork(enabled: Boolean) = Unit
+        // PRESET_ACTION
+        override fun refresh() = Unit
+        override suspend fun appArtwork(tile: AppTile) = appArt[apps.indexOf(tile).coerceAtLeast(0) % 6]
+        override suspend fun programArtwork(item: WatchNextItem, allowOnline: Boolean) = programArt[item.id.toInt() % 6]
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        seedWallpapers()
+        // Precompute fixture artwork outside measured navigation.
+        check(appArt.isNotEmpty() && programArt.isNotEmpty())
+        state.value = HomeUiState(apps = apps, programs = programs,
+            inputs = listOf(HdmiInput("1", "HDMI 1"), HdmiInput("2", "HDMI 2")),
+            loaded = true, prefs = LaunchPreferences(pinned = emptyList(), hidden = emptySet(),
+                wallpaper = WallpaperChoice.Alpine, favorites = apps.take(10).map { it.id },
+                wallpaperRotation = WallpaperRotation.Off,
+                // PRESET_ARG
+            ))
+        setContent { LumenTheme { HomeScreen(state.value, actions, 0) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("wallpaper")?.let { actions.setWallpaper(WallpaperChoice.fromId(it)) }
+    }
+}
