@@ -109,6 +109,29 @@ class HomeScreenTest {
         tile("Alpha").assertIsFocused()
         assertEquals(listOf("b", "The Voyage"), calls)
     }
+    @Test fun burstAcrossAttachedFavoritesKeepsLatestFocusAndLaunchesIt() {
+        val gamma = AppTile("c", "Gamma", "c/.Main")
+        state.value = state.value.copy(apps = listOf(alpha, beta, gamma))
+        start()
+        tile("Alpha").assertIsFocused()
+        val initialHeader = tile("Settings").fetchSemanticsNode().boundsInRoot
+        val initialGamma = tile("Gamma").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        ui.onRoot().performKeyInput {
+            pressKey(Key.DirectionRight)
+            pressKey(Key.DirectionRight)
+        }
+        tile("Gamma").assertIsFocused()
+        assertEquals(initialGamma, tile("Gamma").fetchSemanticsNode().boundsInRoot)
+        assertEquals(initialHeader, tile("Settings").fetchSemanticsNode().boundsInRoot)
+        key(Key.DirectionCenter)
+        ui.runOnIdle { assertEquals(listOf("c"), calls) }
+        ui.onRoot().performKeyInput {
+            pressKey(Key.DirectionLeft)
+            pressKey(Key.DirectionLeft)
+        }
+        tile("Alpha").assertIsFocused()
+    }
+
     @Test fun scenePrecedesFavoritesAndBothAreBelowTheFixedHeader() {
         start()
         val appBounds = tile("Alpha").assertIsFocused().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -608,11 +631,20 @@ class HomeScreenTest {
         tile("Alpha").assertIsFocused()
         val header = tile("HDMI").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val sidebar = tile("Home").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val favorite = tile("Alpha").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         key(Key.DirectionLeft)
         tile("Home").assertIsFocused()
         key(Key.DirectionDown)
         tile("All apps shortcut").assertIsFocused()
         key(Key.DirectionDown)
+        tile("Watch next").assertIsFocused()
+        // A sidebar-only vertical traversal must never move the body viewport.
+        key(Key.DirectionDown)
+        tile("Personalize").assertIsFocused()
+        assertEquals(favorite, tile("Alpha").fetchSemanticsNode().boundsInRoot)
+        assertEquals(sidebar, tile("Home").fetchSemanticsNode().boundsInRoot)
+        assertEquals(header, tile("HDMI").fetchSemanticsNode().boundsInRoot)
+        key(Key.DirectionUp)
         tile("Watch next").assertIsFocused()
         key(Key.DirectionCenter)
         tile("The Voyage").assertIsFocused()

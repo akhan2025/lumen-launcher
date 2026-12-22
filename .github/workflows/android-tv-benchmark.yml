@@ -7,6 +7,12 @@ on:
       - 'scripts/benchmark/**'
       - '.github/workflows/android-tv-benchmark.yml'
   workflow_dispatch:
+    inputs:
+      baseline:
+        description: Compare against approved layouts or original legacy main
+        type: choice
+        options: [approved, legacy]
+        default: approved
 
 permissions:
   contents: read
@@ -14,9 +20,10 @@ permissions:
 jobs:
   comparative:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     env:
-      BASELINE_SHA: cc6d1ca172a691d01293b1cb0f578c454d446b59
+      BASELINE_SHA: ${{ inputs.baseline == 'legacy' && 'cc6d1ca172a691d01293b1cb0f578c454d446b59' || '1dda2536cd16fcd4477514e07f95255b3a9421fd' }}
+      BASELINE_LAYOUTS: ${{ inputs.baseline != 'legacy' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -27,6 +34,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
         with:
           cmdline-tools-version: 12266719
@@ -45,7 +53,9 @@ jobs:
           mkdir -p "$root/base" "$root/candidate"
           git archive "$BASELINE_SHA" | tar -xf - -C "$root/base"
           git archive HEAD | tar -xf - -C "$root/candidate"
-          python3 scripts/benchmark/prepare.py "$root/base"
+          baseline_args=()
+          if [[ "$BASELINE_LAYOUTS" == true ]]; then baseline_args+=(--candidate); fi
+          python3 scripts/benchmark/prepare.py "$root/base" "${baseline_args[@]}"
           python3 scripts/benchmark/prepare.py "$root/candidate" --candidate
           # Disposable key only. These APKs are never uploaded or distributed.
           keytool -genkeypair -keystore "$root/benchmark.jks" -storepass benchmark-only -keypass benchmark-only -keyalg RSA -keysize 2048 -alias benchmark -dname CN=LumenBenchmark -validity 2 -noprompt
@@ -60,7 +70,7 @@ jobs:
             )
           done
       - name: Boot isolated emulator and benchmark
-        timeout-minutes: 25
+        timeout-minutes: 40
         shell: bash
         run: |
           set -euo pipefail
@@ -86,7 +96,12 @@ jobs:
           adb -s emulator-5560 shell wm size 1920x1080
           adb -s emulator-5560 shell wm density 320
           adb -s emulator-5560 shell input keyevent KEYCODE_WAKEUP
-          python3 scripts/benchmark/run.py --serial emulator-5560 --avd lumen-benchmark \
+          benchmark_args=()
+          if [[ "$BASELINE_LAYOUTS" == true ]]; then benchmark_args+=(--baseline-layouts); fi
+          if grep -q LocalWallpaperDrawObserver app/src/main/java/app/lumen/tv/ui/WallpaperBackground.kt; then
+            benchmark_args+=(--candidate-wallpaper-observer)
+          fi
+          python3 scripts/benchmark/run.py "${benchmark_args[@]}" --serial emulator-5560 --avd lumen-benchmark \
             --baseline "$RUNNER_TEMP/lumen-benchmark/base.apk" --candidate "$RUNNER_TEMP/lumen-benchmark/candidate.apk" \
             --baseline-sha "$BASELINE_SHA" --candidate-sha "$(git rev-parse HEAD)" --output benchmark-results/results.json
       - name: Upload aggregate benchmark evidence

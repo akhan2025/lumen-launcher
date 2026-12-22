@@ -97,3 +97,25 @@ hardware/real providers limit absolute conclusions. Compare relative results on
 the same run; do not treat these numbers as Sony TV performance or a merge gate
 without a subsequent real-device validation. Jank percentage uses total counted
 HWUI frames, not input events; percentiles are not pooled across runs.
+
+### Comparing an optimization against an approved layout
+
+The comparative workflow defaults to the approved native-layout commit
+`1dda2536cd16fcd4477514e07f95255b3a9421fd`, running Gallery, Cinema and
+Essential **on both revisions**, sequentially on the same TV emulator.
+Manual workflow dispatch can still select the original `legacy` main
+comparison. This costs more CI time but avoids comparing unlike layout
+workloads or separate hosts. Partial workload samples are saved as completed.
+
+The candidate benchmark fixture may also record request-to-first-Compose-draw
+latency for the four explicit wallpaper revisions in each run. This uses a
+monotonic clock, matches the requested wallpaper/revision, and counts missing
+observations instead of substituting zero. It measures the first recorded
+Compose draw of the new image, **not** physical display presentation, nor
+the user-to-intent dispatch delay. The hook is absent on earlier baseline
+revisions; those remain comparable for HWUI and memory metrics only.
+For physical presentation and process/system bottleneck diagnosis, use
+[Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)
+on an explicitly authorized device. The fixture is injected only into temporary
+source archives; no app analytics, private wallpapers, or raw device logs are
+uploaded.

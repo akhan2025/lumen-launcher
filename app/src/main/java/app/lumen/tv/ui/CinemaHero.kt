@@ -11,9 +11,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -22,6 +24,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
@@ -31,6 +34,8 @@ import app.lumen.tv.data.Artwork
 import app.lumen.tv.domain.WatchNextItem
 import app.lumen.tv.domain.artworkKey
 import app.lumen.tv.domain.playbackPresentation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val CinemaInk = Color(0xFF0E161F)
 private val CinemaGold = Color(0xFFE6BD87)
@@ -67,52 +72,74 @@ internal fun CinemaHero(
         artwork = actions.programArtwork(program, allowOnlineArtwork)
     }
 
-    val base = remember {
-        Brush.horizontalGradient(listOf(CinemaInk, Color(0xFF14202C), Color(0xFF213446)))
-    }
-    val verticalScrim = remember {
-        Brush.verticalGradient(
-            0f to Color.Transparent,
-            .61f to Color.Transparent,
-            1f to CinemaInk.copy(alpha = .69f),
-        )
-    }
     val shape = remember { RoundedCornerShape(16.dp) }
 
     BoxWithConstraints(
-        modifier.height(height).clip(shape).background(base).testTag("cinema-hero"),
+        modifier.height(height).clip(shape).testTag("cinema-hero"),
     ) {
         val textWidth = when {
             maxWidth < 400.dp -> .78f
             maxWidth < 620.dp -> .64f
             else -> .55f
         }
-        val horizontalScrim = remember(textWidth) {
-            Brush.horizontalGradient(
-                0f to CinemaInk,
-                (textWidth - .19f) to CinemaInk,
-                textWidth to CinemaInk.copy(alpha = .87f),
-                (textWidth + (1f - textWidth) * .48f) to CinemaInk.copy(alpha = .36f),
-                1f to CinemaInk.copy(alpha = 0f),
-            )
+        val source = artwork?.bitmap
+        val rasterSize = remember(constraints.maxWidth, constraints.maxHeight) {
+            cinemaBackdropSize(constraints.maxWidth, constraints.maxHeight)
         }
-        // Use the provider bitmap itself, fitting the full frame or poster
-        // instead of zooming through a face or cropping a printed title.
-        artwork?.let { art ->
-            val image = remember(art.bitmap) { art.bitmap.asImageBitmap() }
-            Image(
-                bitmap = image,
-                contentDescription = null,
-                modifier = Modifier.fillMaxWidth(.68f).fillMaxHeight()
-                    .align(Alignment.CenterEnd),
-                alignment = Alignment.CenterEnd,
-                contentScale = ContentScale.Fit,
-            )
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        // Keyed state means a new program or size never briefly displays the
+        // previous raster. Focus movement and playback progress are not keys.
+        var raster by remember(source, rasterSize, textWidth, rtl) { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(source, rasterSize, textWidth, rtl) {
+            if (source != null && rasterSize != null) {
+                raster = withContext(Dispatchers.Default) {
+                    renderCinemaBackdrop(source, rasterSize, textWidth, rtl)?.asImageBitmap()
+                }
+            }
         }
-        // Solid type-side contrast even against very bright provider art,
-        // without a blurred backdrop, duplicated bitmap or fake poster.
-        Box(Modifier.matchParentSize().background(horizontalScrim))
-        Box(Modifier.matchParentSize().background(verticalScrim))
+        val backdrop = raster
+        if (backdrop != null) {
+            // One opaque image instead of drawing the large art plus two
+            // full-hero alpha scrims each time the scene is rendered.
+            Image(backdrop, contentDescription = null, modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.FillBounds)
+        } else {
+            // Immediate, visually identical fallback while the static raster
+            // is prepared, when artwork is missing, or on a provider failure.
+            val base = remember {
+                Brush.horizontalGradient(listOf(CinemaInk, Color(0xFF14202C), Color(0xFF213446)))
+            }
+            val verticalScrim = remember {
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    .61f to Color.Transparent,
+                    1f to CinemaInk.copy(alpha = .69f),
+                )
+            }
+            val horizontalScrim = remember(textWidth) {
+                Brush.horizontalGradient(
+                    0f to CinemaInk,
+                    (textWidth - .19f) to CinemaInk,
+                    textWidth to CinemaInk.copy(alpha = .87f),
+                    (textWidth + (1f - textWidth) * .48f) to CinemaInk.copy(alpha = .36f),
+                    1f to CinemaInk.copy(alpha = 0f),
+                )
+            }
+            Box(Modifier.matchParentSize().background(base))
+            source?.let { bitmap ->
+                val image = remember(bitmap) { bitmap.asImageBitmap() }
+                Image(
+                    bitmap = image,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxWidth(.68f).fillMaxHeight()
+                        .align(Alignment.CenterEnd),
+                    alignment = Alignment.CenterEnd,
+                    contentScale = ContentScale.Fit,
+                )
+            }
+            Box(Modifier.matchParentSize().background(horizontalScrim))
+            Box(Modifier.matchParentSize().background(verticalScrim))
+        }
 
         val h = maxHeight
         val tiny = h < 120.dp

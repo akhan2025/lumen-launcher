@@ -41,12 +41,35 @@ def parse_pss(output):
         raise ValueError("Missing process PSS")
     return int(match[1])
 
+def parse_wallpaper_draws(log):
+    """Only expected fixture revisions are accepted; no physical-present claim."""
+    matches = re.findall(r"wallpaper choice=(alpine|coast) revision=(\d+) request_to_draw_ns=(\d+)", log)
+    expected = {1: "coast", 2: "alpine", 3: "coast", 4: "alpine"}
+    result = {}
+    for choice, revision, ns in matches:
+        revision, ns = int(revision), int(ns)
+        if expected.get(revision) != choice or ns <= 0:
+            continue
+        if revision in result:  # ambiguous duplicates are not valid latency samples
+            raise ValueError("Duplicate fixture wallpaper draw revision")
+        result[revision] = {"revision": revision, "choice": choice,
+                            "request_to_first_draw_ms": round(ns / 1e6, 3)}
+    return [result[i] for i in sorted(result)]
+
 def summarize(samples):
     frames = sum(s["frames"] for s in samples)
     janky = sum(s["janky"] for s in samples)
-    return {"frames": frames, "janky": janky, "jank_pct": round(100*janky/frames, 2),
+    summary = {"frames": frames, "janky": janky, "jank_pct": round(100*janky/frames, 2),
             **{f"median_run_p{p}_ms": statistics.median(s[f"p{p}_ms"] for s in samples) for p in (50, 90, 95, 99)},
             "samples": samples}
+    if any("wallpaper_draws" in s for s in samples):
+        draws = [d["request_to_first_draw_ms"] for s in samples for d in s.get("wallpaper_draws", [])]
+        summary["wallpaper_draws_expected"] = 4 * len(samples)
+        summary["wallpaper_draws_observed"] = len(draws)
+        if draws:
+            summary["median_request_to_first_draw_ms"] = statistics.median(draws)
+            summary["max_request_to_first_draw_ms"] = max(draws)
+    return summary
 
 class Bench:
     def __init__(self, serial, avd):
@@ -158,7 +181,7 @@ class Bench:
         return {"initial": first, "right": second, "two_down": below,
                 "horizontal_focus_verified": bool(a and b and a != b)}
 
-    def workload(self, preset, kind):
+    def workload(self, preset, kind, on_partial=lambda _: None, has_draw_observer=False):
         samples = []
         for _ in range(REPS):
             self.favorites(preset)
@@ -174,8 +197,19 @@ class Bench:
             time.sleep(1)
             sample = parse_gfx(self.shell("dumpsys", "gfxinfo", PKG))
             sample["pss_kib_after"] = parse_pss(self.shell("dumpsys", "meminfo", PKG))
+            if kind == "wallpaper" and has_draw_observer:
+                # Only the current synthetic fixture process; do not clear or
+                # upload global device logs. No measurements on physical TV.
+                pid = self.shell("pidof", PKG).strip()
+                if not re.fullmatch(r"\d+", pid):
+                    raise RuntimeError("Expected one fixture process")
+                logs = self.adb("logcat", "--pid", pid, "-d", "-s", "LumenBenchmark:I", "*:S")
+                sample["wallpaper_draws"] = parse_wallpaper_draws(logs)
             samples.append(sample)
-        return summarize(samples)
+            on_partial(summarize(samples))
+        final = summarize(samples)
+        final["status"] = "complete"
+        return final
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -184,6 +218,8 @@ def main():
     p.add_argument("--baseline", required=True, type=Path)
     p.add_argument("--candidate", required=True, type=Path)
     p.add_argument("--baseline-sha", required=True)
+    p.add_argument("--baseline-layouts", action="store_true")
+    p.add_argument("--candidate-wallpaper-observer", action="store_true")
     p.add_argument("--candidate-sha", required=True)
     p.add_argument("--output", required=True, type=Path)
     a = p.parse_args()
@@ -200,8 +236,9 @@ def main():
     def save():
         report["untimed_launch_retries"] = b.untimed_launch_retries
         a.output.write_text(json.dumps(report, indent=2) + "\n")
-    for name, apk, presets in (("baseline", a.baseline, ["legacy"]),
-                               ("candidate", a.candidate, ["gallery", "cinema", "essential"])):
+    layouts = ["gallery", "cinema", "essential"]
+    for name, apk, presets in (("baseline", a.baseline, layouts if a.baseline_layouts else ["legacy"]),
+                               ("candidate", a.candidate, layouts)):
         print(f"Installing {name}", flush=True)
         entry = {"art_compile": b.install(apk), "main_cold_start": b.cold(MAIN), "presets": {}}
         report["versions"][name] = entry
@@ -213,7 +250,11 @@ def main():
             save()
             for kind in ("horizontal", "vertical", "wallpaper"):
                 print(f"  {kind}", flush=True)
-                metrics[kind] = b.workload(preset, kind)
+                def partial(summary):
+                    metrics[kind] = {**summary, "status": "partial"}
+                    save()
+                metrics[kind] = b.workload(preset, kind, on_partial=partial,
+                    has_draw_observer=(name == "candidate" and a.candidate_wallpaper_observer))
                 save()
             metrics["median_navigation_pss_mib"] = round(statistics.median(
                 s["pss_kib_after"] for kind in ("horizontal", "vertical")

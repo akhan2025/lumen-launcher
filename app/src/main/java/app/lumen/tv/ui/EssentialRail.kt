@@ -1,6 +1,5 @@
 package app.lumen.tv.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,9 +15,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -139,57 +140,83 @@ private fun EssentialNavItem(
     }
 }
 
-/** Hand-drawn, scaled line glyphs keep the minimalist rail readable without assets. */
+/**
+ * Hand-drawn, scaled line glyphs keep the minimalist rail readable without assets.
+ * The glyph geometry depends only on the slot size/density and its immutable icon.
+ * Cache paths, stroke and control positions so a sibling's scrolling/focus redraw
+ * does not recreate vector geometry or nested collections for the fixed sidebar.
+ */
 @Composable
 private fun EssentialNavGlyph(glyph: EssentialGlyph, ink: Color, modifier: Modifier) {
-    Canvas(modifier) {
-        val d = size.minDimension
-        fun p(x: Float, y: Float) = Offset(d * x, d * y)
-        val weight = 1.45.dp.toPx()
-        val stroke = Stroke(weight, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when (glyph) {
-            EssentialGlyph.Home -> {
-                drawPath(Path().apply {
-                    moveTo(d * .13f, d * .46f)
-                    lineTo(d * .50f, d * .15f)
-                    lineTo(d * .87f, d * .46f)
-                    moveTo(d * .23f, d * .43f)
-                    lineTo(d * .23f, d * .85f)
-                    lineTo(d * .41f, d * .85f)
-                    lineTo(d * .41f, d * .61f)
-                    lineTo(d * .59f, d * .61f)
-                    lineTo(d * .59f, d * .85f)
-                    lineTo(d * .77f, d * .85f)
-                    lineTo(d * .77f, d * .43f)
-                }, ink, style = stroke)
-            }
-            EssentialGlyph.Apps -> {
-                listOf(.16f, .55f).forEach { x ->
-                    listOf(.16f, .55f).forEach { y ->
-                        drawRoundRect(ink, p(x, y), Size(d * .29f, d * .29f),
-                            CornerRadius(d * .055f), style = stroke)
+    val drawing = remember(glyph, ink) {
+        Modifier.drawWithCache {
+            val d = size.minDimension
+            fun p(x: Float, y: Float) = Offset(d * x, d * y)
+            val weight = 1.45.dp.toPx()
+            val stroke = Stroke(weight, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            when (glyph) {
+                EssentialGlyph.Home -> {
+                    val path = Path().apply {
+                        moveTo(d * .13f, d * .46f)
+                        lineTo(d * .50f, d * .15f)
+                        lineTo(d * .87f, d * .46f)
+                        moveTo(d * .23f, d * .43f)
+                        lineTo(d * .23f, d * .85f)
+                        lineTo(d * .41f, d * .85f)
+                        lineTo(d * .41f, d * .61f)
+                        lineTo(d * .59f, d * .61f)
+                        lineTo(d * .59f, d * .85f)
+                        lineTo(d * .77f, d * .85f)
+                        lineTo(d * .77f, d * .43f)
+                    }
+                    onDrawBehind { drawPath(path, ink, style = stroke) }
+                }
+                EssentialGlyph.Apps -> {
+                    val origins = listOf(p(.16f, .16f), p(.16f, .55f), p(.55f, .16f), p(.55f, .55f))
+                    val bounds = Size(d * .29f, d * .29f)
+                    val corner = CornerRadius(d * .055f)
+                    onDrawBehind {
+                        origins.forEach { origin ->
+                            drawRoundRect(ink, origin, bounds, corner, style = stroke)
+                        }
                     }
                 }
-            }
-            EssentialGlyph.Watch -> {
-                drawRoundRect(ink, p(.12f, .24f), Size(d * .76f, d * .52f),
-                    CornerRadius(d * .095f), style = stroke)
-                drawPath(Path().apply {
-                    moveTo(d * .43f, d * .37f)
-                    lineTo(d * .63f, d * .50f)
-                    lineTo(d * .43f, d * .63f)
-                    close()
-                }, ink, style = stroke)
-            }
-            EssentialGlyph.Settings -> {
-                // Three controls, with gaps where their knobs are rendered.
-                val controls = listOf(.28f to .42f, .50f to .69f, .72f to .36f)
-                controls.forEach { (y, knob) ->
-                    drawLine(ink, p(.14f, y), p(knob - .09f, y), weight, StrokeCap.Round)
-                    drawLine(ink, p(knob + .09f, y), p(.86f, y), weight, StrokeCap.Round)
-                    drawCircle(ink, d * .073f, p(knob, y), style = stroke)
+                EssentialGlyph.Watch -> {
+                    val origin = p(.12f, .24f)
+                    val bounds = Size(d * .76f, d * .52f)
+                    val corner = CornerRadius(d * .095f)
+                    val path = Path().apply {
+                        moveTo(d * .43f, d * .37f)
+                        lineTo(d * .63f, d * .50f)
+                        lineTo(d * .43f, d * .63f)
+                        close()
+                    }
+                    onDrawBehind {
+                        drawRoundRect(ink, origin, bounds, corner, style = stroke)
+                        drawPath(path, ink, style = stroke)
+                    }
+                }
+                EssentialGlyph.Settings -> {
+                    // Three controls, with gaps where their knobs are rendered.
+                    // Keep the existing line-cap and knob geometry in cached pixel coordinates.
+                    val controls = listOf(.28f to .42f, .50f to .69f, .72f to .36f)
+                    val tracks = Path().apply {
+                        controls.forEach { (y, knob) ->
+                            moveTo(d * .14f, d * y)
+                            lineTo(d * (knob - .09f), d * y)
+                            moveTo(d * (knob + .09f), d * y)
+                            lineTo(d * .86f, d * y)
+                        }
+                    }
+                    val knobs = controls.map { (y, knob) -> p(knob, y) }
+                    val knobRadius = d * .073f
+                    onDrawBehind {
+                        drawPath(tracks, ink, style = stroke)
+                        knobs.forEach { drawCircle(ink, knobRadius, it, style = stroke) }
+                    }
                 }
             }
         }
     }
+    Spacer(modifier.then(drawing))
 }

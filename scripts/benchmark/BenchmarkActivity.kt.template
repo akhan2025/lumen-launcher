@@ -8,6 +8,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.os.Bundle
+// TIMING_IMPORTS
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ class BenchmarkActivity : ComponentActivity() {
             "Episode ${i+1}", null, 3600000, 1200000, "", (1000-i).toLong())
     }
     private val state = mutableStateOf(HomeUiState())
+    // TIMING_FIELDS
     private val palette = intArrayOf(0xff365b73.toInt(), 0xff865346.toInt(), 0xff32766a.toInt(),
         0xff54558b.toInt(), 0xff966e43.toInt(), 0xff6d5264.toInt())
     private val appArt by lazy {
@@ -73,6 +75,7 @@ class BenchmarkActivity : ComponentActivity() {
         override fun setFavorite(id: String, favorite: Boolean) = Unit
         override fun resetFavorites() = Unit
         override fun setWallpaper(choice: WallpaperChoice) {
+            // TIMING_REQUEST
             state.value = state.value.let { it.copy(prefs = it.prefs.copy(
                 wallpaper = choice, wallpaperSelectionRevision = it.prefs.wallpaperSelectionRevision + 1)) }
         }
@@ -96,7 +99,7 @@ class BenchmarkActivity : ComponentActivity() {
                 wallpaperRotation = WallpaperRotation.Off,
                 // PRESET_ARG
             ))
-        setContent { LumenTheme { HomeScreen(state.value, actions, 0) } }
+        setContent { LumenTheme { /* TIMING_CONTENT */ HomeScreen(state.value, actions, 0) /* TIMING_END */ } }
     }
 
     override fun onNewIntent(intent: Intent) {
