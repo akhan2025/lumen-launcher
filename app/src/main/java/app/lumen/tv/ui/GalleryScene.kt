@@ -118,8 +118,14 @@ internal fun GalleryScenesRail(
     anchor: (FocusTarget) -> Modifier,
     onFocus: (FocusTarget) -> Unit,
     onSelect: (WallpaperChoice) -> Unit,
+    onExhibit: (WallpaperChoice) -> Unit,
 ) {
-    RailHeading("Scenes", margin)
+    Row(Modifier.fillMaxWidth().padding(end = margin),
+        verticalAlignment = Alignment.CenterVertically) {
+        RailHeading("Scenes", margin)
+        Spacer(Modifier.width(12.dp))
+        Text("Hold OK to view", color = Muted, fontSize = 12.sp, maxLines = 1)
+    }
     LazyRow(
         state = list,
         modifier = Modifier.fillMaxWidth().focusGroup(),
@@ -135,6 +141,7 @@ internal fun GalleryScenesRail(
                     Modifier.fillMaxWidth().aspectRatio(16f / 9f).then(anchor(target))
                         .then(if (current) Modifier.semantics { stateDescription = "Current wallpaper" } else Modifier),
                     onClick = { onSelect(choice) },
+                    onLongClick = { onExhibit(choice) },
                     onFocus = { onFocus(target) },
                     radius = GalleryCardRadius,
                     accent = Color(0xFFF0D7AB),

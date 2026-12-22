@@ -97,6 +97,12 @@ elif a[:2] == ["am", "start"]:
     out = "Status: ok\nTotalTime: 425\nActivity: " + d["resumed"]
 elif a[:2] == ["mkdir", "-p"]:
     assert a[2] == "/sdcard/Android/data/app.lumen.tv/files/wallpapers/thumbs"
+elif a[:2] == ["rm", "-f"]:
+    # The importer may remove only the obsolete credit for a replaced photo.
+    assert len(a) == 3
+    credit = Path(a[2])
+    assert str(credit.parent) == "/sdcard/Android/data/app.lumen.tv/files/wallpapers"
+    assert credit.name.endswith(".credit.txt") and "/" not in credit.name
 elif a[0] == "push":
     assert a[2].startswith("/sdcard/Android/data/app.lumen.tv/files/wallpapers/")
     assert Path(a[1]).is_file()

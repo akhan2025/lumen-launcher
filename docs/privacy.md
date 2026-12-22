@@ -34,3 +34,14 @@ the app heap class/low-RAM flag only while opened. These fields are not
 persisted or sent anywhere; no new permission, device serial, IP address,
 notification listener, or network control is required. OEM availability
 varies; if a specific page cannot be opened, use the system settings entry.
+
+
+## Ambient gallery and app collections
+
+Ambient Gallery reads only eligible JPEGs and optional bounded plain-text
+credit sidecars inside Lumen's own local wallpaper directory. It does not
+request broad media access, download images, keep the screen awake, or change
+system screensaver settings. Opening the gallery does not mutate Home
+wallpaper preferences. User collection names, ordered app references and
+manual Favorites are local launcher preferences, not account or cloud data.
+No new service or permission is needed.

@@ -47,8 +47,10 @@ import kotlin.math.roundToInt
 
 private sealed class Panel {
     data class App(val tile: AppTile, val fromGrid: Boolean = false) : Panel()
-    data class AllApps(val initialAppId: String? = null) : Panel()
+    data class AllApps(val initialAppId: String? = null, val focusCollections: Boolean = false) : Panel()
+    data class Collections(val fromGrid: Boolean = false) : Panel()
     data class ProgramDetails(val id: Long) : Panel()
+    data class Ambient(val start: WallpaperChoice) : Panel()
     object Preset : Panel()
     object EmptyWatchNext : Panel()
     object Settings : Panel()
@@ -201,6 +203,9 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
     }
 
     fun dismiss() {
+        // Gallery can remain open for minutes without Home key events.
+        // Give Home wallpaper rotation a fresh idle window on return.
+        if (panel is Panel.Ambient) lastInteractionAtMillis.longValue = SystemClock.elapsedRealtime()
         panel = null
         restore = focused.takeIf { it in requesters } ?: first
     }
@@ -209,6 +214,7 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
             Panel.Wallpaper -> if (focused == FocusTarget.QuickWallpaper || focused == FocusTarget.ScenePicker) dismiss() else panel = Panel.Settings
             Panel.HiddenApps, Panel.Rotation, Panel.Preset, Panel.DeviceControls -> panel = Panel.Settings
             Panel.DeviceInfo -> panel = Panel.DeviceControls
+            is Panel.Collections -> panel = if (current.fromGrid) Panel.AllApps(focusCollections = true) else Panel.Settings
             is Panel.App -> if (current.fromGrid) panel = Panel.AllApps(current.tile.id) else dismiss()
             else -> dismiss()
         }
@@ -554,7 +560,8 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
                                         }
                                         HomeSection.Scenes -> Column(rowModifier(row.section).padding(top = sectionGap)) {
                                             GalleryScenesRail(scenes, wallpaperState.choice, sceneList, videoWidth, margin, gap,
-                                                anchor, recordFocused, actions::setWallpaper)
+                                                anchor, recordFocused, actions::setWallpaper,
+                                                { openPanel(Panel.Ambient(it)) })
                                         }
                                         HomeSection.Explore -> Column(rowModifier(row.section).padding(top = sectionGap)) {
                                             ExploreRail(moreApps, actions, exploreList, appWidth, margin, gap, anchor,
@@ -562,7 +569,8 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
                                         }
                                         HomeSection.Quick -> Column(rowModifier(row.section).padding(top = sectionGap)) {
                                             QuickActionsRail(state.inputs, actions, quickList, appWidth, margin, gap, anchor,
-                                                recordFocused, { openPanel(Panel.Wallpaper) })
+                                                recordFocused, { openPanel(Panel.Wallpaper) },
+                                                { openPanel(Panel.Ambient(wallpaperState.choice)) })
                                         }
                                     }
                                 }
@@ -601,7 +609,13 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
             onAppMenu = { openPanel(Panel.App(it, fromGrid = true)) },
             onLaunch = { dismiss(); actions.launchApp(it) },
             onClose = ::dismiss,
-            initialAppId = open.initialAppId)
+            initialAppId = open.initialAppId,
+            headerActionLabel = "Collections",
+            onHeaderAction = { openPanel(Panel.Collections(fromGrid = true)) },
+            initialHeaderFocus = open.focusCollections)
+        is Panel.Collections -> CollectionsPanel(state, actions,
+            onLaunch = { dismiss(); actions.launchApp(it) }, onClose = ::closePanel)
+        is Panel.Ambient -> AmbientGalleryPanel(open.start, onClose = ::dismiss)
         is Panel.ProgramDetails -> {
             val item = state.programs.firstOrNull { it.id == open.id }
             if (item == null) {
@@ -649,6 +663,8 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
                     PanelOption("reset-favorites", "Reset favorites", actions::resetFavorites)) +
                     (if (state.prefs.pinned.isNotEmpty()) listOf(PanelOption("reset-pins", "Reset pins", actions::resetPins)) else emptyList()) +
                     listOf(PanelOption("device-controls", "Device controls") { openPanel(Panel.DeviceControls) },
+                        PanelOption("ambient-gallery", "Ambient gallery") { openPanel(Panel.Ambient(wallpaperState.choice)) },
+                        PanelOption("collections", "App collections") { openPanel(Panel.Collections()) },
                         PanelOption("close", "Close", ::dismiss)), ::dismiss)
         }
         Panel.DeviceControls -> ModalPanel(

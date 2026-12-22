@@ -56,11 +56,79 @@ def parse_wallpaper_draws(log):
                             "request_to_first_draw_ms": round(ns / 1e6, 3)}
     return [result[i] for i in sorted(result)]
 
+
+def parse_focus_probe(log):
+    """Current active focus labels from an archive-only gain/loss probe."""
+    active = set()
+    for focused, label in re.findall(
+            r"^I/LumenBenchmarkFocus\s*\(\s*\d+\): focused=(true|false) label=(.+)$", log, re.M):
+        if focused == "true":
+            active.add(label)
+        else:
+            active.discard(label)
+    return sorted(active)
+
+
+
+def parse_ui(root):
+    """Resolve only a uniquely identified focused tile; never infer from order.
+
+    Some Compose focus nodes have no content description themselves. They can
+    share an exact bounding box with a labeled accessibility node, or expose
+    the label as a descendant. A whole-row/window focus node does not prove
+    which app has focus.
+    """
+    def label(node):
+        return node.get("content-desc") or node.get("text") or ""
+
+    def app_label(node):
+        value = label(node)
+        return value if re.fullmatch(r"Bench App \d+", value) else None
+
+    nodes = list(root.iter("node"))
+    labels = [label(n) for n in nodes]
+    parents = {child: parent for parent in nodes for child in parent}
+    focus = []
+    for node in nodes:
+        if node.get("focused") != "true":
+            continue
+        current = node
+        value = ""
+        while current is not None:
+            value = label(current)
+            if value:
+                break
+            current = parents.get(current)
+        if not value:
+            descendants = {value for child in node.iter("node") if (value := app_label(child))}
+            bounds = node.get("bounds")
+            exact_bounds = {value for other in nodes
+                            if bounds and other.get("bounds") == bounds and (value := app_label(other))}
+            candidates = descendants | exact_bounds
+            if len(candidates) == 1:
+                value = next(iter(candidates))
+            else:
+                value = ""
+        focus.append(value)
+    return {"app_visible": any("Bench App" in l for l in labels),
+            "program_visible": any("Bench Program" in l for l in labels), "focus": focus}
+
+
+def benchmark_schedule(baseline_layouts):
+    """Adjacent within-layout pairs, alternating which APK goes first."""
+    if not baseline_layouts:
+        return [("baseline", "legacy"), *[("candidate", p) for p in ("gallery", "cinema", "essential")]]
+    return [("baseline", "gallery"), ("candidate", "gallery"),
+            ("candidate", "cinema"), ("baseline", "cinema"),
+            ("baseline", "essential"), ("candidate", "essential")]
+
 def summarize(samples):
     frames = sum(s["frames"] for s in samples)
     janky = sum(s["janky"] for s in samples)
     summary = {"frames": frames, "janky": janky, "jank_pct": round(100*janky/frames, 2),
             **{f"median_run_p{p}_ms": statistics.median(s[f"p{p}_ms"] for s in samples) for p in (50, 90, 95, 99)},
+            "min_run_p95_ms": min(s["p95_ms"] for s in samples),
+            "max_run_p95_ms": max(s["p95_ms"] for s in samples),
             "samples": samples}
     if any("wallpaper_draws" in s for s in samples):
         draws = [d["request_to_first_draw_ms"] for s in samples for d in s.get("wallpaper_draws", [])]
@@ -99,10 +167,14 @@ class Bench:
             raise RuntimeError("ART speed compilation failed: " + compilation)
         return compilation.strip()
 
-    def launch(self, component, preset=None):
+    def launch(self, component, preset=None, observe_wallpaper_draw=False, observe_focus=False):
         args = ["am", "start", "-W", "-n", component]
         if preset:
             args += ["--es", "preset", preset]
+        if observe_wallpaper_draw:
+            args += ["--ez", "wallpaper_timing", "true"]
+        if observe_focus:
+            args += ["--ez", "focus_preflight", "true"]
         for attempt in range(3):
             self.shell("am", "force-stop", PKG)
             time.sleep(.6)
@@ -137,54 +209,64 @@ class Bench:
         path = "/data/local/tmp/lumen-benchmark.xml"
         self.shell("uiautomator", "dump", path, timeout=30)
         root = ET.fromstring(self.shell("cat", path))
-        labels = [n.get("content-desc") or n.get("text") or "" for n in root.iter("node")]
-        parents = {child: parent for parent in root.iter() for child in parent}
-        focus = []
-        for node in root.iter("node"):
-            if node.get("focused") != "true":
-                continue
-            current = node
-            label = ""
-            while current is not None:
-                label = current.get("content-desc") or current.get("text") or ""
-                if label:
-                    break
-                current = parents.get(current)
-            focus.append(label)
-        return {"app_visible": any("Bench App" in l for l in labels),
-                "program_visible": any("Bench Program" in l for l in labels), "focus": focus}
+        return parse_ui(root)
 
-    def favorites(self, preset):
-        self.launch(FIXTURE, preset)
+    def favorites(self, preset, observe_wallpaper_draw=False, observe_focus=False):
+        self.launch(FIXTURE, preset, observe_wallpaper_draw=observe_wallpaper_draw, observe_focus=observe_focus)
         time.sleep(2)
         if preset == "cinema":
             self.keys([20, 20], .65)  # feature -> Watch Next -> Favorites
             time.sleep(.9)
 
+    def fixture_focus(self):
+        pid = self.shell("pidof", PKG).strip()
+        if not re.fullmatch(r"\d+", pid):
+            raise RuntimeError("Expected one fixture process for focus preflight")
+        # Filter to synthetic fixture callback events in the current process;
+        # only resolved labels, never the raw log, are retained.
+        log = self.adb("logcat", "--pid", pid, "-d", "-v", "brief", "-s", "LumenBenchmarkFocus:I", "*:S")
+        return parse_focus_probe(log)
+
     def preflight(self, preset):
-        self.favorites(preset)
+        self.favorites(preset, observe_focus=True)
         first = self.ui()
+        first["fixture_focus"] = self.fixture_focus()
         self.keys([22], .4)
         time.sleep(.7)
         second = self.ui()
+        second["fixture_focus"] = self.fixture_focus()
         if not first["app_visible"] or not second["app_visible"]:
             raise RuntimeError("Fixture favorites not visible: " + repr((first, second)))
-        # Android accessibility focus reporting may differ from keyboard focus.
-        # Verify a change when both snapshots expose their focused tile.
-        a = [x for x in first["focus"] if "Bench App" in x]
-        b = [x for x in second["focus"] if "Bench App" in x]
-        if a and b and a == b:
+        # Callback gain/loss evidence is stronger than UIAutomator labels.
+        # Require a known Favorites tile before and another after Right.
+        a, b = first["fixture_focus"], second["fixture_focus"]
+        source = "fixture_focus_probe"
+        if not a and not b:
+            # Preserve visibility/focus diagnostics if an older platform
+            # cannot read filtered logcat. Do not fabricate a valid sample.
+            a = sorted({x for x in first["focus"] if re.fullmatch(r"Bench App \d+", x)})
+            b = sorted({x for x in second["focus"] if re.fullmatch(r"Bench App \d+", x)})
+            source = "accessibility"
+        focus_observable = (
+            len(a) == len(b) == 1 and re.fullmatch(r"Bench App \d+", a[0]) is not None
+            and re.fullmatch(r"Bench App \d+", b[0]) is not None
+        )
+        if focus_observable and a == b:
             raise RuntimeError("D-pad failed to move between favorite tiles")
+        if source == "fixture_focus_probe" and not focus_observable:
+            raise RuntimeError("Fixture focus probe did not confirm favorites: " + repr((a, b)))
         self.keys([20, 20], .45)
         time.sleep(.8)
         below = self.ui()
+        below["fixture_focus"] = self.fixture_focus()
         return {"initial": first, "right": second, "two_down": below,
-                "horizontal_focus_verified": bool(a and b and a != b)}
+                "horizontal_focus_verified": focus_observable and a != b,
+                "horizontal_focus_source": source if focus_observable else "unverified"}
 
     def workload(self, preset, kind, on_partial=lambda _: None, has_draw_observer=False):
         samples = []
         for _ in range(REPS):
-            self.favorites(preset)
+            self.favorites(preset, observe_wallpaper_draw=(kind == "wallpaper" and has_draw_observer))
             self.shell("dumpsys", "gfxinfo", PKG, "reset")
             if kind == "horizontal":
                 self.keys(([22]*8 + [21]*8)*2)
@@ -220,6 +302,7 @@ def main():
     p.add_argument("--baseline-sha", required=True)
     p.add_argument("--baseline-layouts", action="store_true")
     p.add_argument("--candidate-wallpaper-observer", action="store_true")
+    p.add_argument("--baseline-wallpaper-observer", action="store_true")
     p.add_argument("--candidate-sha", required=True)
     p.add_argument("--output", required=True, type=Path)
     a = p.parse_args()
@@ -236,33 +319,56 @@ def main():
     def save():
         report["untimed_launch_retries"] = b.untimed_launch_retries
         a.output.write_text(json.dumps(report, indent=2) + "\n")
-    layouts = ["gallery", "cinema", "essential"]
-    for name, apk, presets in (("baseline", a.baseline, layouts if a.baseline_layouts else ["legacy"]),
-                               ("candidate", a.candidate, layouts)):
-        print(f"Installing {name}", flush=True)
-        entry = {"art_compile": b.install(apk), "main_cold_start": b.cold(MAIN), "presets": {}}
-        report["versions"][name] = entry
+    apks = {"baseline": a.baseline, "candidate": a.candidate}
+    observers = {"baseline": a.baseline_wallpaper_observer, "candidate": a.candidate_wallpaper_observer}
+    schedule = benchmark_schedule(a.baseline_layouts)
+    report["layout_run_order"] = [{"version": name, "preset": preset} for name, preset in schedule]
+    report["workload"]["wallpaper_frame_runs_use_draw_observer"] = False
+    report["workload"]["wallpaper_timing_runs_separate"] = True
+    save()
+    for name, preset in schedule:
+        print(f"Installing {name} for {preset}", flush=True)
+        # Clear and compile before each layout group, including when this
+        # version immediately follows itself. Keep fixture and ART state
+        # comparable rather than allowing one layout to inherit another.
+        art_compile = b.install(apks[name])
+        if name not in report["versions"]:
+            entry = {"art_compile": art_compile, "main_cold_start": b.cold(MAIN), "presets": {}}
+            report["versions"][name] = entry
+        else:
+            entry = report["versions"][name]
         save()
-        for preset in presets:
-            print(f"Benchmarking {name}/{preset}", flush=True)
-            metrics = {"fixture_cold_start": b.cold(FIXTURE, preset), "preflight": b.preflight(preset)}
-            entry["presets"][preset] = metrics
-            save()
-            for kind in ("horizontal", "vertical", "wallpaper"):
-                print(f"  {kind}", flush=True)
-                def partial(summary):
-                    metrics[kind] = {**summary, "status": "partial"}
-                    save()
-                metrics[kind] = b.workload(preset, kind, on_partial=partial,
-                    has_draw_observer=(name == "candidate" and a.candidate_wallpaper_observer))
+        print(f"Benchmarking {name}/{preset}", flush=True)
+        metrics = {"fixture_cold_start": b.cold(FIXTURE, preset), "preflight": b.preflight(preset),
+                   "art_compile": art_compile}
+        entry["presets"][preset] = metrics
+        save()
+
+        def measure(metric, kind, observed=False):
+            print(f"  {metric}", flush=True)
+
+            def partial(summary):
+                metrics[metric] = {**summary, "status": "partial"}
                 save()
-            metrics["median_navigation_pss_mib"] = round(statistics.median(
-                s["pss_kib_after"] for kind in ("horizontal", "vertical")
-                for s in metrics[kind]["samples"])/1024, 2)
-            metrics["median_workload_pss_mib"] = round(statistics.median(
-                s["pss_kib_after"] for kind in ("horizontal", "vertical", "wallpaper")
-                for s in metrics[kind]["samples"])/1024, 2)
+
+            metrics[metric] = b.workload(preset, kind, on_partial=partial, has_draw_observer=observed)
             save()
+
+        for kind in ("horizontal", "vertical", "wallpaper"):
+            measure(kind, kind)
+        # Record request-to-first-draw in its own workload. The primary HWUI
+        # observations above have no benchmark observer attached on any APK.
+        # Keeping comparable frame statistics here also exposes possible
+        # observer overhead rather than silently mixing it into the main run.
+        if observers[name]:
+            measure("wallpaper_timing", "wallpaper", observed=True)
+        metrics["median_navigation_pss_mib"] = round(statistics.median(
+            s["pss_kib_after"] for kind in ("horizontal", "vertical")
+            for s in metrics[kind]["samples"])/1024, 2)
+        metrics["median_workload_pss_mib"] = round(statistics.median(
+            s["pss_kib_after"] for kind in ("horizontal", "vertical", "wallpaper")
+            for s in metrics[kind]["samples"])/1024, 2)
+        save()
     print(json.dumps(report, indent=2), flush=True)
 
 if __name__ == "__main__":

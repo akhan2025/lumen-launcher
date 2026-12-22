@@ -11,6 +11,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.lumen.tv.domain.HomePreset
+import app.lumen.tv.domain.AppCollection
+import app.lumen.tv.domain.CollectionEdit
+import app.lumen.tv.domain.ReorderDirection
+import app.lumen.tv.domain.normalizeCollections
+import app.lumen.tv.domain.withCollectionEdit
+import app.lumen.tv.domain.withMovedFavorite
 import app.lumen.tv.domain.LaunchPreferences
 import app.lumen.tv.domain.WallpaperChoice
 import app.lumen.tv.domain.WallpaperRotation
@@ -20,9 +26,11 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONException
+import org.json.JSONObject
 
 private val PinnedApps = stringPreferencesKey("pinned_apps")
 private val FavoriteApps = stringPreferencesKey("favorite_apps")
+private val Collections = stringPreferencesKey("app_collections")
 private val HiddenApps = stringSetPreferencesKey("hidden_apps")
 private val Wallpaper = stringPreferencesKey("wallpaper")
 private val Rotation = stringPreferencesKey("wallpaper_rotation")
@@ -75,6 +83,12 @@ class PreferencesStore(context: Context) {
 
     suspend fun resetFavorites() = update { it.withAutomaticFavorites() }
 
+    suspend fun moveFavorite(id: String, direction: ReorderDirection, fallbackIds: List<String>) =
+        update { it.withMovedFavorite(id, direction, fallbackIds) }
+
+    suspend fun editCollection(change: CollectionEdit, availableIds: Set<String>) =
+        update { it.withCollectionEdit(change, availableIds) }
+
     suspend fun setWallpaper(choice: WallpaperChoice) = update { it.withWallpaper(choice) }
     suspend fun setWallpaperRotation(rotation: WallpaperRotation) = update { it.withWallpaperRotation(rotation) }
     suspend fun setOnlineArtwork(enabled: Boolean) = update { it.copy(onlineArtwork = enabled) }
@@ -87,6 +101,7 @@ class PreferencesStore(context: Context) {
             val favorites = updated.favorites
             if (favorites == null) stored.remove(FavoriteApps)
             else stored[FavoriteApps] = JSONArray(favorites).toString()
+            stored[Collections] = encodeCollections(updated.collections)
             stored[HiddenApps] = updated.hidden
             stored[Wallpaper] = updated.wallpaper.id
             stored[Rotation] = updated.wallpaperRotation.id
@@ -110,6 +125,7 @@ private fun Preferences.toLaunchPreferences(): LaunchPreferences {
         wallpaperRotation = WallpaperRotation.fromId(this[Rotation]),
         wallpaperSelectionRevision = this[WallpaperRevision] ?: 0L,
         homePreset = HomePreset.fromId(this[Preset]),
+        collections = decodeCollections(this[Collections]),
     )
 }
 
@@ -123,5 +139,30 @@ private fun decodeAppIds(value: String?): List<String>? {
             .distinct()
     } catch (_: JSONException) {
         null
+    }
+}
+
+
+/** JSON escapes arbitrary text and app IDs; corrupt entries never strand Home. */
+internal fun encodeCollections(collections: List<AppCollection>): String =
+    JSONArray(normalizeCollections(collections).map { collection ->
+        JSONObject().put("id", collection.id).put("name", collection.name)
+            .put("apps", JSONArray(collection.appIds))
+    }).toString()
+
+internal fun decodeCollections(value: String?): List<AppCollection> {
+    if (value == null) return emptyList()
+    return try {
+        val entries = JSONArray(value)
+        normalizeCollections((0 until entries.length()).mapNotNull { index ->
+            val item = entries.optJSONObject(index) ?: return@mapNotNull null
+            val id = item.opt("id") as? String ?: return@mapNotNull null
+            val name = item.opt("name") as? String ?: return@mapNotNull null
+            val apps = item.optJSONArray("apps")
+            AppCollection(id, name, if (apps == null) emptyList() else
+                (0 until apps.length()).mapNotNull { apps.opt(it) as? String })
+        })
+    } catch (_: JSONException) {
+        emptyList()
     }
 }

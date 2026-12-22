@@ -35,6 +35,8 @@ class HomeScreenTest {
     private val state = mutableStateOf(HomeUiState(listOf(alpha, beta), listOf(item), listOf(input), loaded = true))
     private val reset = mutableIntStateOf(0)
     private val calls = mutableListOf<String>()
+    private var deferCollectionCreate = false
+    private var pendingCollectionCreate: CollectionEdit.Create? = null
     private val actions = object : HomeActions {
         override val events = emptyFlow<HomeEvent>()
         override fun launchApp(tile: AppTile) { calls += tile.id }
@@ -55,6 +57,18 @@ class HomeScreenTest {
             val chosen = favoriteApps(old).map { it.id }
             val next = if (favorite) (chosen + id).distinct() else chosen.filterNot { it == id }
             state.value = old.copy(prefs = old.prefs.copy(favorites = next))
+        }
+        override fun moveFavorite(id: String, direction: ReorderDirection) {
+            val old = state.value
+            state.value = old.copy(prefs = old.prefs.withMovedFavorite(id, direction, favoriteApps(old).map { it.id }))
+        }
+        override fun editCollection(change: CollectionEdit) {
+            if (deferCollectionCreate && change is CollectionEdit.Create) {
+                pendingCollectionCreate = change
+                return
+            }
+            val old = state.value
+            state.value = old.copy(prefs = old.prefs.withCollectionEdit(change, old.apps.mapTo(HashSet()) { it.id }))
         }
         override fun resetFavorites() {
             calls += "reset-favorites"
@@ -753,6 +767,165 @@ class HomeScreenTest {
         assertEquals(listOf("The Voyage"), calls)
     }
 
+    private fun awaitDialogFocus(label: String) {
+        ui.waitUntil(5_000) {
+            ui.onAllNodes(hasContentDescription(label) and isFocused() and hasAnyAncestor(isDialog()))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun openCollectionsViaAllApps() {
+        repeat(favoriteApps(state.value).size) { key(Key.DirectionRight) }
+        tile("All apps").assertIsFocused()
+        key(Key.DirectionCenter)
+        awaitDialogFocus("Alpha")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+        awaitDialogFocus("Collections")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+    }
+
+    @Test fun appGridRetainsSurvivingFocusAndRecoversWhenFocusedAppDisappears() {
+        val gamma = AppTile("c", "Gamma", "c/.Main")
+        val delta = AppTile("d", "Delta", "d/.Main")
+        state.value = state.value.copy(apps = listOf(alpha, beta, gamma, delta),
+            prefs = state.value.prefs.copy(favorites = listOf(alpha.id)))
+        start()
+        key(Key.DirectionRight)
+        tile("All apps").assertIsFocused()
+        key(Key.DirectionCenter)
+        awaitDialogFocus("Alpha")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+        awaitDialogFocus("Beta")
+
+        // Removing the grid's initial app must not reset focus to the refreshed
+        // first app or header when the viewer has already navigated elsewhere.
+        ui.runOnIdle { state.value = state.value.copy(apps = listOf(beta, gamma, delta)) }
+        awaitDialogFocus("Beta")
+        ui.runOnIdle { state.value = state.value.copy(apps = listOf(alpha, beta, gamma, delta)) }
+        awaitDialogFocus("Beta")
+
+        // Remove the focused noninitial cell. A valid remaining cell (or the
+        // header, if native focus chooses it) must become focused.
+        ui.runOnIdle { state.value = state.value.copy(apps = listOf(alpha, gamma, delta)) }
+        ui.waitUntil(5_000) {
+            ui.onAllNodes((hasContentDescription("Alpha") or hasContentDescription("Gamma") or
+                hasContentDescription("Delta") or hasContentDescription("Collections")) and
+                isFocused() and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.runOnIdle { state.value = state.value.copy(apps = emptyList()) }
+        ui.waitUntil(5_000) {
+            ui.onAllNodes((hasContentDescription("Collections") or hasContentDescription("Close")) and
+                isFocused() and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty()
+        }
+        back()
+        tile("All apps").assertIsFocused()
+    }
+
+    @Test fun remoteCreatesCollectionAddsMembersReordersAndReturnsToInvokingTile() {
+        // Simulate DataStore taking longer than a dialog transition to publish
+        // the saved collection. Until confirmed, no stale grid may open.
+        deferCollectionCreate = true
+        start()
+        openCollectionsViaAllApps()
+        awaitDialogFocus("New collection")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("A")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithTag("collection-name-preview").assertTextEquals("A")
+        repeat(4) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+        awaitDialogFocus("Change letter case")
+        repeat(5) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT) }
+        awaitDialogFocus("Save")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        // Verify submission independently of focus in the successor dialog.
+        // A stale click callback must fail here, not masquerade as a timeout.
+        ui.runOnIdle {
+            assertEquals(emptyList<AppCollection>(), state.value.prefs.collections)
+            val pending = requireNotNull(pendingCollectionCreate) {
+                "Remote Save did not submit a collection"
+            }
+            assertEquals("A", pending.name)
+        }
+        ui.onNodeWithText("Creating collection").assertIsDisplayed()
+        awaitDialogFocus("Back")
+        ui.runOnIdle {
+            assertEquals(emptyList<AppCollection>(), state.value.prefs.collections)
+            val pending = requireNotNull(pendingCollectionCreate)
+            assertEquals("A", pending.name)
+            deferCollectionCreate = false
+            pendingCollectionCreate = null
+            actions.editCollection(pending)
+        }
+        // Confirmed creates open their empty grid with Manage focused, ready
+        // to choose apps, rather than forcing another visit to the library.
+        awaitDialogFocus("Manage")
+        ui.onNode(hasText("A") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Choose apps")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Alpha")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        awaitDialogFocus("Beta")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf("a", "b"), state.value.prefs.collections.single().appIds)
+        back()
+        back()
+        awaitDialogFocus("Manage")
+        ui.onNode(hasContentDescription("Beta") and hasAnyAncestor(isDialog()))
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        awaitDialogFocus("Move earlier")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf("b", "a"), state.value.prefs.collections.single().appIds)
+        back()
+        awaitDialogFocus("Beta")
+        back()
+        back()
+        awaitDialogFocus("Collections")
+        back()
+        tile("All apps").assertIsFocused()
+    }
+
+    @Test fun remoteFavoritesOrderUpdatesHomeAndIsSharedAcrossPresets() {
+        start()
+        openCollectionsViaAllApps()
+        awaitDialogFocus("New collection")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        awaitDialogFocus("Favorites order")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Alpha")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Move later")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf("b", "a"), state.value.prefs.favorites)
+        back(); back(); back(); back()
+        tile("All apps").assertIsFocused()
+        ui.runOnIdle { state.value = state.value.copy(prefs = state.value.prefs.copy(homePreset = HomePreset.Essential)) }
+        tile("Beta").assertIsFocused()
+    }
+
+    @Test fun captureNativeCollectionsReview() {
+        state.value = state.value.copy(prefs = state.value.prefs.copy(collections = listOf(
+            AppCollection("demo-film", "Film night", listOf("a", "b")),
+            AppCollection("demo-weekend", "Weekend", listOf("b")),
+        )))
+        val output = File(requireNotNull(ui.activity.getExternalFilesDir(null)), "lumen-native-review")
+        output.mkdirs()
+        start()
+        openCollectionsViaAllApps()
+        awaitDialogFocus("Film night")
+        fun capture(name: String) {
+            val image = ui.onNode(isDialog()).captureToImage().asAndroidBitmap()
+            File(output, "$name.png").outputStream().use {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+        capture("collections-library")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("Alpha")
+        capture("collections-app-grid")
+    }
+
     /** Native review frames from the same deterministic, non-personal content.
      * The test uses the real Home composable; nothing is shipped in the app. */
     @Test fun captureNativePresetReview() {
@@ -791,6 +964,125 @@ class HomeScreenTest {
         key(Key.DirectionLeft)
         tile("Home").assertIsFocused()
         capture("06-essential-sidebar")
+    }
+
+    @Test fun ambientGalleryFromQuickAccessAndScenesRestoresFocusWithoutChangingWallpaper() {
+        val root = requireNotNull(ui.activity.getExternalFilesDir(null))
+        // Review captures must never include someone's pre-existing photo pack.
+        org.junit.Assume.assumeTrue(WallpaperChoice.values().mapNotNull { it.filePath }
+            .none { File(root, it).exists() })
+        val created = mutableListOf<File>()
+        try {
+            listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast).forEachIndexed { index, choice ->
+                val photo = File(root, requireNotNull(choice.filePath))
+                requireNotNull(photo.parentFile).mkdirs()
+                created += photo
+                // Purpose-built software gradient for this isolated review only.
+                val bitmap = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+                try {
+                    val colors = if (index == 0) intArrayOf(0xff183043.toInt(), 0xffd19c6a.toInt())
+                        else intArrayOf(0xff203c35.toInt(), 0xff9bb8a3.toInt())
+                    val paint = android.graphics.Paint().apply {
+                        shader = android.graphics.LinearGradient(0f, 0f, 640f, 360f, colors, null,
+                            android.graphics.Shader.TileMode.CLAMP)
+                    }
+                    android.graphics.Canvas(bitmap).drawRect(0f, 0f, 640f, 360f, paint)
+                    photo.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it)) }
+                } finally { bitmap.recycle() }
+            }
+            val credit = File(root, "wallpapers/alpine.credit.txt")
+            if (!credit.exists()) {
+                created += credit
+                credit.writeText("Synthetic emulator review fixture")
+            }
+            start()
+            ui.waitUntil(timeoutMillis = 5_000) {
+                ui.onAllNodes(hasContentDescription("Scene: Matterhorn at twilight"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            key(Key.DirectionDown)
+            tile("The Voyage").assertIsFocused()
+            key(Key.DirectionDown)
+            tile("Scene: Matterhorn at twilight").assertIsFocused()
+            key(Key.DirectionDown)
+            tile("Game console").assertIsFocused()
+            key(Key.DirectionRight)
+            tile("Wallpapers").assertIsFocused()
+            key(Key.DirectionRight)
+            tile("Ambient gallery").assertIsFocused()
+            key(Key.DirectionCenter)
+            fun awaitPhoto(title: String) {
+                ui.waitUntil(timeoutMillis = 5_000) {
+                    ui.onAllNodes(hasTestTag("ambient-title") and hasText(title)).fetchSemanticsNodes().isNotEmpty() &&
+                        ui.onAllNodes(hasTestTag("ambient-surface") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            awaitPhoto("Matterhorn at twilight")
+            if (credit in created) {
+                ui.onNodeWithText("Synthetic emulator review fixture").assertIsDisplayed()
+                val output = File(root, "lumen-native-review").apply { mkdirs() }
+                val image = ui.onNodeWithTag("ambient-surface").captureToImage().asAndroidBitmap()
+                File(output, "07-ambient-gallery.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
+            awaitPhoto("Cape Blanco")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+            awaitPhoto("Matterhorn at twilight")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            ui.onNodeWithText("Playing", substring = true).assertIsDisplayed()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            ui.onNodeWithText("Paused", substring = true).assertIsDisplayed()
+            back()
+            tile("Ambient gallery").assertIsFocused().assertIsDisplayed()
+            key(Key.DirectionUp)
+            tile("Scene: Matterhorn at twilight").assertIsFocused()
+            tile("Scene: Matterhorn at twilight").performSemanticsAction(SemanticsActions.OnLongClick)
+            awaitPhoto("Matterhorn at twilight")
+            back()
+            tile("Scene: Matterhorn at twilight").assertIsFocused()
+            ui.runOnIdle {
+                assertEquals(WallpaperChoice.Gradient, state.value.prefs.wallpaper)
+                assertEquals(emptyList<String>(), calls)
+            }
+        } finally {
+            created.forEach { it.delete() }
+        }
+    }
+
+    @Test fun ambientGalleryWithNoPackCanReturnToHome() {
+        val root = requireNotNull(ui.activity.getExternalFilesDir(null))
+        org.junit.Assume.assumeTrue(WallpaperChoice.values().mapNotNull { it.filePath }
+            .none { File(root, it).exists() })
+        start()
+        key(Key.DirectionUp)
+        key(Key.DirectionUp)
+        tile("Settings").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.waitUntil(timeoutMillis = 5_000) {
+            ui.onAllNodes(hasContentDescription("Home layout: Gallery") and isFocused())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        // Scroll the menu by key until the new option appears (other settings
+        // additions need not alter this test's hardcoded navigation index).
+        var reached = false
+        repeat(16) {
+            if (!reached) {
+                if (ui.onAllNodes(hasContentDescription("Ambient gallery") and isFocused())
+                        .fetchSemanticsNodes().isNotEmpty()) reached = true
+                else dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            }
+        }
+        ui.onNode(hasContentDescription("Ambient gallery") and isFocused()).assertIsFocused()
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.waitUntil(timeoutMillis = 5_000) {
+            ui.onAllNodes(hasText("No photos available")).fetchSemanticsNodes().isNotEmpty() &&
+                ui.onAllNodes(hasTestTag("ambient-surface") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+        }
+        back()
+        tile("Settings").assertIsFocused()
+        ui.runOnIdle { assertEquals(emptyList<String>(), calls) }
     }
 
 }

@@ -13,6 +13,8 @@ import app.lumen.tv.data.ArtworkLoader
 import app.lumen.tv.data.LaunchActions
 import app.lumen.tv.domain.DeviceControl
 import app.lumen.tv.domain.AppTile
+import app.lumen.tv.domain.CollectionEdit
+import app.lumen.tv.domain.ReorderDirection
 import app.lumen.tv.domain.HdmiInput
 import app.lumen.tv.domain.HomePreset
 import app.lumen.tv.domain.WatchNextItem
@@ -45,6 +47,8 @@ class MainActivity : ComponentActivity() {
             override fun resetPins() = model.changePreference(HomePreference.ResetPins)
             override fun setFavorite(id: String, favorite: Boolean) = model.setFavorite(id, favorite)
             override fun resetFavorites() = model.changePreference(HomePreference.ResetFavorites)
+            override fun moveFavorite(id: String, direction: ReorderDirection) = model.moveFavorite(id, direction)
+            override fun editCollection(change: CollectionEdit) = model.editCollection(change)
             override fun setWallpaper(choice: WallpaperChoice) = model.changePreference(HomePreference.Wallpaper(choice))
             override fun setWallpaperRotation(rotation: WallpaperRotation) =
                 model.changePreference(HomePreference.Rotation(rotation))

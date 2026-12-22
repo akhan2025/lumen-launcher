@@ -28,6 +28,29 @@ class RedirectManifestTests(unittest.TestCase):
         self.manifest.set("package", "app.lumen.tv")
         self.assertEqual([], verify(self.manifest, False))
 
+    def test_source_permission_contract_requires_explicit_review(self):
+        # No ambient/collections feature requires notification, storage or
+        # privileged settings access. A future consented capability must
+        # intentionally update this policy rather than expand it silently.
+        for tag in ("uses-permission", "uses-permission-sdk-23"):
+            for permission in ("android.permission.READ_MEDIA_IMAGES",
+                               "android.permission.WRITE_SECURE_SETTINGS",
+                               "android.permission.QUERY_ALL_PACKAGES"):
+                with self.subTest(tag=tag, permission=permission):
+                    manifest = deepcopy(self.manifest)
+                    ElementTree.SubElement(manifest, tag, {ANDROID + "name": permission})
+                    self.assertTrue(verify(manifest, True))
+
+    def test_source_extra_exported_components_require_explicit_review(self):
+        for kind in ("activity", "activity-alias", "service", "receiver", "provider"):
+            with self.subTest(kind=kind):
+                manifest = deepcopy(self.manifest)
+                ElementTree.SubElement(manifest.find("application"), kind, {
+                    ANDROID + "name": ".UnexpectedEntryPoint",
+                    ANDROID + "exported": "true",
+                })
+                self.assertTrue(verify(manifest, True))
+
     def test_application_privacy_flags_cannot_be_weakened_or_omitted(self):
         for source_only in (True, False):
             for name in ("allowBackup", "usesCleartextTraffic"):

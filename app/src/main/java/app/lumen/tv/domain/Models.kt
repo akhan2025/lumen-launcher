@@ -73,6 +73,7 @@ data class LaunchPreferences(
     // An explicit selection of the same saved photo still resets its rotation.
     val wallpaperSelectionRevision: Long = 0L,
     val homePreset: HomePreset = HomePreset.Gallery,
+    val collections: List<AppCollection> = emptyList(),
 )
 
 data class WatchNextItem(

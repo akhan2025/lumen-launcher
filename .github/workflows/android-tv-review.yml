@@ -76,7 +76,11 @@ jobs:
           adb -s "$serial" shell am instrument -w -r -e class 'app.lumen.tv.ui.HomeScreenTest#captureNativePresetReview' app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee native-review/review-tests.txt
           adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens || true
           grep -Eq '^OK \([0-9]+ tests?\)' native-review/review-tests.txt
-          adb -s "$serial" shell am instrument -w -r app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee native-review/instrumentation.txt
+          suite_exit=0
+          adb -s "$serial" shell am instrument -w -r app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee native-review/instrumentation.txt || suite_exit=$?
+          # Collect feature screenshots even if the test process exits nonzero.
+          adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-after-suite || true
+          test "$suite_exit" -eq 0
           grep -Eq '^OK \([0-9]+ tests?\)' native-review/instrumentation.txt
       - name: Upload native review evidence
         if: always()
