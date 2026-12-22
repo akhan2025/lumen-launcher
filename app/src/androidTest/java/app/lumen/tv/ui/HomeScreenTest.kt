@@ -74,6 +74,10 @@ class HomeScreenTest {
             calls += "reset-favorites"
             state.value = state.value.copy(prefs = state.value.prefs.copy(favorites = null))
         }
+        override fun editAmbient(change: AmbientPreferenceEdit) {
+            val old = state.value
+            state.value = old.copy(prefs = old.prefs.withAmbientEdit(change))
+        }
         override fun setWallpaper(choice: WallpaperChoice) {
             calls += "wallpaper:" + choice.id
             val prefs = state.value.prefs
@@ -971,9 +975,10 @@ class HomeScreenTest {
         // Review captures must never include someone's pre-existing photo pack.
         org.junit.Assume.assumeTrue(WallpaperChoice.values().mapNotNull { it.filePath }
             .none { File(root, it).exists() })
+        org.junit.Assume.assumeTrue(!File(root, "wallpapers/monet.credit.txt").exists())
         val created = mutableListOf<File>()
         try {
-            listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast).forEachIndexed { index, choice ->
+            listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast, WallpaperChoice.Monet).forEachIndexed { index, choice ->
                 val photo = File(root, requireNotNull(choice.filePath))
                 requireNotNull(photo.parentFile).mkdirs()
                 created += photo
@@ -1011,6 +1016,19 @@ class HomeScreenTest {
             key(Key.DirectionRight)
             tile("Ambient gallery").assertIsFocused()
             key(Key.DirectionCenter)
+            awaitDialogFocus("All")
+            ui.onNodeWithText("3 installed photos").assertIsDisplayed()
+            if (credit in created) {
+                val output = File(root, "lumen-native-review").apply { mkdirs() }
+                val image = ui.onNode(isDialog()).captureToImage().asAndroidBitmap()
+                File(output, "08-ambient-library.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            awaitDialogFocus("Landscapes")
+            ui.onNodeWithText("2 installed photos").assertIsDisplayed()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
             fun awaitPhoto(title: String) {
                 ui.waitUntil(timeoutMillis = 5_000) {
                     ui.onAllNodes(hasTestTag("ambient-title") and hasText(title)).fetchSemanticsNodes().isNotEmpty() &&
@@ -1035,6 +1053,51 @@ class HomeScreenTest {
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
             ui.onNodeWithText("Paused", substring = true).assertIsDisplayed()
             back()
+            awaitDialogFocus("Landscapes")
+            assertEquals(AmbientCategory.Landscapes, state.value.prefs.ambient.category)
+
+            // Choose persistent playback preferences with the remote, then
+            // browse a different local category. The exhibit remains manual.
+            repeat(4) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+            awaitDialogFocus("Playback: Ordered")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Ordered")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            awaitDialogFocus("Shuffle")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Landscapes")
+            repeat(5) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+            awaitDialogFocus("Duration: 1 minute")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("1 minute")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+            awaitDialogFocus("30 seconds")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Landscapes")
+            if (credit in created) {
+                repeat(4) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+                awaitDialogFocus("Playback: Shuffle")
+                val output = File(root, "lumen-native-review")
+                val image = ui.onNode(isDialog()).captureToImage().asAndroidBitmap()
+                File(output, "09-ambient-playback-controls.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+                dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+                awaitDialogFocus("Fine Art")
+            } else {
+                repeat(3) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+                awaitDialogFocus("Fine Art")
+            }
+            ui.onNodeWithText("1 installed photo").assertIsDisplayed()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitPhoto("Water Lilies")
+            ui.onNodeWithText("Claude Monet").assertIsDisplayed()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            ui.onNodeWithTag("ambient-surface").assert(
+                SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Rotation paused"))
+            back()
+            awaitDialogFocus("Fine Art")
+            back()
             tile("Ambient gallery").assertIsFocused().assertIsDisplayed()
             key(Key.DirectionUp)
             tile("Scene: Matterhorn at twilight").assertIsFocused()
@@ -1044,6 +1107,8 @@ class HomeScreenTest {
             tile("Scene: Matterhorn at twilight").assertIsFocused()
             ui.runOnIdle {
                 assertEquals(WallpaperChoice.Gradient, state.value.prefs.wallpaper)
+                assertEquals(AmbientPreferences(AmbientCategory.FineArt, AmbientOrder.Shuffle,
+                    AmbientInterval.ThirtySeconds), state.value.prefs.ambient)
                 assertEquals(emptyList<String>(), calls)
             }
         } finally {
@@ -1076,10 +1141,17 @@ class HomeScreenTest {
         }
         ui.onNode(hasContentDescription("Ambient gallery") and isFocused()).assertIsFocused()
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitDialogFocus("All")
+        repeat(2) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+        awaitDialogFocus("Wildlife")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
         ui.waitUntil(timeoutMillis = 5_000) {
             ui.onAllNodes(hasText("No photos available")).fetchSemanticsNodes().isNotEmpty() &&
                 ui.onAllNodes(hasTestTag("ambient-surface") and isFocused()).fetchSemanticsNodes().isNotEmpty()
         }
+        ui.onNodeWithText("No local photos in Wildlife.", substring = true).assertIsDisplayed()
+        back()
+        awaitDialogFocus("Wildlife")
         back()
         tile("Settings").assertIsFocused()
         ui.runOnIdle { assertEquals(emptyList<String>(), calls) }

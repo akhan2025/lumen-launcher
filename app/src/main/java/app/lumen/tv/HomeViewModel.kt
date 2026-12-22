@@ -13,6 +13,7 @@ import app.lumen.tv.data.UsageResult
 import app.lumen.tv.data.UsageSource
 import app.lumen.tv.data.WatchNextSource
 import app.lumen.tv.domain.AppTile
+import app.lumen.tv.domain.AmbientPreferenceEdit
 import app.lumen.tv.domain.CollectionEdit
 import app.lumen.tv.domain.ReorderDirection
 import app.lumen.tv.domain.HdmiInput
@@ -58,6 +59,7 @@ internal sealed class HomePreference {
     data class Favorite(val id: String, val favorite: Boolean, val fallbackIds: List<String>) : HomePreference()
     data class MoveFavorite(val id: String, val direction: ReorderDirection, val fallbackIds: List<String>) : HomePreference()
     data class EditCollection(val edit: CollectionEdit, val availableIds: Set<String>) : HomePreference()
+    data class Ambient(val edit: AmbientPreferenceEdit) : HomePreference()
     object ResetFavorites : HomePreference()
     object ResetPins : HomePreference()
 }
@@ -233,6 +235,7 @@ internal class HomeViewModel(
                                     is HomePreference.Favorite -> preferences.setFavorite(change.id, change.favorite, change.fallbackIds)
                                     is HomePreference.MoveFavorite -> preferences.moveFavorite(change.id, change.direction, change.fallbackIds)
                                     is HomePreference.EditCollection -> preferences.editCollection(change.edit, change.availableIds)
+                                    is HomePreference.Ambient -> preferences.editAmbient(change.edit)
                                     HomePreference.ResetFavorites -> preferences.resetFavorites()
                                 }
                             },

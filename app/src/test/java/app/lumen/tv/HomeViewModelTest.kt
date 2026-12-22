@@ -11,6 +11,12 @@ import app.lumen.tv.data.withWallpaperRotation
 import app.lumen.tv.domain.AppTile
 import app.lumen.tv.domain.AppCollection
 import app.lumen.tv.domain.CollectionEdit
+import app.lumen.tv.domain.withAmbientEdit
+import app.lumen.tv.domain.AmbientCategory
+import app.lumen.tv.domain.AmbientOrder
+import app.lumen.tv.domain.AmbientInterval
+import app.lumen.tv.domain.AmbientPreferences
+import app.lumen.tv.domain.AmbientPreferenceEdit
 import app.lumen.tv.domain.ReorderDirection
 import app.lumen.tv.domain.withMovedFavorite
 import app.lumen.tv.domain.withCollectionEdit
@@ -262,6 +268,23 @@ class HomeViewModelTest {
         assertEquals(HomePreset.Essential, recreated.state.value.prefs.homePreset)
     }
 
+    @Test
+    fun ambientPreferenceEditsSurviveRecreationAndStaySeparateFromHomeWallpaper() = runTest {
+        val initial = LaunchPreferences(emptyList(), emptySet(), wallpaper = WallpaperChoice.Coast,
+            wallpaperRotation = WallpaperRotation.Daily, wallpaperSelectionRevision = 21)
+        preferences.value = initial
+        val model = HomeViewModel(sources(), backgroundScope)
+        model.refresh(); runCurrent()
+        model.changePreference(HomePreference.Ambient(AmbientPreferenceEdit.Category(AmbientCategory.FineArt)))
+        model.changePreference(HomePreference.Ambient(AmbientPreferenceEdit.Order(AmbientOrder.Shuffle)))
+        model.changePreference(HomePreference.Ambient(AmbientPreferenceEdit.Interval(AmbientInterval.TwoMinutes)))
+        runCurrent()
+        val recreated = HomeViewModel(sources(), backgroundScope)
+        recreated.refresh(); runCurrent()
+        assertEquals(initial.copy(ambient = AmbientPreferences(AmbientCategory.FineArt, AmbientOrder.Shuffle,
+            AmbientInterval.TwoMinutes)), recreated.state.value.prefs)
+    }
+
     private fun sources(
         apps: suspend () -> List<AppTile> = { listOf(tile) },
         programs: suspend () -> List<WatchNextItem> = { emptyList() },
@@ -279,6 +302,7 @@ class HomeViewModelTest {
                 is HomePreference.Favorite -> preferences.value.withFavorite(change.id, change.favorite, change.fallbackIds)
                 is HomePreference.MoveFavorite -> preferences.value.withMovedFavorite(change.id, change.direction, change.fallbackIds)
                 is HomePreference.EditCollection -> preferences.value.withCollectionEdit(change.edit, change.availableIds)
+                is HomePreference.Ambient -> preferences.value.withAmbientEdit(change.edit)
                 HomePreference.ResetFavorites -> preferences.value.withAutomaticFavorites()
                 is HomePreference.Wallpaper -> preferences.value.withWallpaper(change.choice)
                 is HomePreference.Rotation -> preferences.value.withWallpaperRotation(change.value)

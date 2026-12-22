@@ -54,4 +54,70 @@ class AmbientGalleryTest {
         assertNull(ambientCredit(""))
         assertNull(ambientCredit("x".repeat(161)))
     }
+    @Test fun categoryLibraryIsLocalDeduplicatedAndExcludesGradient() {
+        val pack = listOf(Gradient, Alpine, Monet, Fox, Paris, Alpine, Turner, Coast)
+        assertEquals(listOf(Alpine, Monet, Fox, Paris, Turner, Coast), ambientPhotos(pack, AmbientCategory.All))
+        assertEquals(listOf(Alpine, Coast), ambientPhotos(pack, AmbientCategory.Landscapes))
+        assertEquals(listOf(Fox), ambientPhotos(pack, AmbientCategory.Wildlife))
+        assertEquals(listOf(Paris), ambientPhotos(pack, AmbientCategory.Cities))
+        assertEquals(listOf(Monet, Turner), ambientPhotos(pack, AmbientCategory.FineArt))
+        assertTrue(ambientPhotos(listOf(Alpine), AmbientCategory.FineArt).isEmpty())
+        WallpaperChoice.values().filterNot { it == Gradient }.forEach { choice ->
+            assertEquals(1, AmbientCategory.values().filterNot { it == AmbientCategory.All }
+                .count { choice in ambientPhotos(listOf(choice), it) })
+        }
+    }
+
+    @Test fun shuffleVisitsEachEligiblePhotoBeforeRepeatingAndNoBoundaryRepeat() {
+        val random = kotlin.random.Random(77)
+        val pack = listOf(Alpine, Coast, Forest, Paris)
+        var gallery = AmbientGallerySession.create(pack, Coast, AmbientOrder.Shuffle, random)
+        assertEquals(Coast, gallery.current)
+        var previous: WallpaperChoice? = null
+        repeat(4) {
+            val cycle = mutableListOf<WallpaperChoice>()
+            repeat(pack.size) {
+                assertNotEquals(previous, gallery.current)
+                cycle += gallery.current
+                previous = gallery.current
+                gallery = gallery.step(true, random)
+            }
+            assertEquals(pack.toSet(), cycle.toSet())
+        }
+    }
+
+    @Test fun shuffleBackRevisitsHistoryAndRemovedPhotoNeverReappears() {
+        val random = kotlin.random.Random(3)
+        val gallery = AmbientGallerySession.create(listOf(Alpine, Coast, Forest), Alpine, AmbientOrder.Shuffle, random)
+        val second = gallery.step(true, random)
+        assertEquals(Alpine, second.step(false, random).current)
+        assertEquals(second.current, second.step(false, random).step(true, random).current)
+        val damaged = second.current
+        var next = second.unavailable(damaged, random)
+        repeat(30) {
+            assertNotEquals(damaged, next.current)
+            assertFalse(damaged in next.photos)
+            next = next.step(true, random)
+        }
+        next = next.unavailable(next.current, random)
+        assertFalse(next.togglePlay().playing)
+        next = next.unavailable(next.current, random)
+        assertEquals(Gradient, next.current)
+        assertTrue(next.photos.isEmpty())
+    }
+
+    @Test fun ambientPreferenceIdsDefaultAndEditsDoNotChangeHomeWallpaper() {
+        assertEquals(AmbientPreferences(), AmbientPreferences.fromIds(null, null, null))
+        assertEquals(AmbientPreferences(), AmbientPreferences.fromIds("unknown", "unknown", "unknown"))
+        val base = LaunchPreferences(emptyList(), emptySet(), wallpaper = Coast,
+            wallpaperRotation = WallpaperRotation.Daily, wallpaperSelectionRevision = 19)
+        val edited = base.withAmbientEdit(AmbientPreferenceEdit.Category(AmbientCategory.FineArt))
+            .withAmbientEdit(AmbientPreferenceEdit.Order(AmbientOrder.Shuffle))
+            .withAmbientEdit(AmbientPreferenceEdit.Interval(AmbientInterval.TwoMinutes))
+        assertEquals(AmbientPreferences(AmbientCategory.FineArt, AmbientOrder.Shuffle, AmbientInterval.TwoMinutes), edited.ambient)
+        assertEquals(base, edited.copy(ambient = base.ambient))
+        assertEquals(edited.ambient, AmbientPreferences.fromIds(edited.ambient.category.id,
+            edited.ambient.order.id, edited.ambient.interval.id))
+    }
+
 }

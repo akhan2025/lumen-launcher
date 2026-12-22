@@ -50,7 +50,7 @@ private sealed class Panel {
     data class AllApps(val initialAppId: String? = null, val focusCollections: Boolean = false) : Panel()
     data class Collections(val fromGrid: Boolean = false, val initialCollectionId: String? = null) : Panel()
     data class ProgramDetails(val id: Long) : Panel()
-    data class Ambient(val start: WallpaperChoice) : Panel()
+    data class Ambient(val start: WallpaperChoice? = null) : Panel()
     object Preset : Panel()
     object EmptyWatchNext : Panel()
     object Settings : Panel()
@@ -619,7 +619,7 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
                                         HomeSection.Quick -> Column(rowModifier(row.section).padding(top = sectionGap)) {
                                             QuickActionsRail(state.inputs, actions, quickList, appWidth, margin, gap, anchor,
                                                 recordFocused, { openPanel(Panel.Wallpaper) },
-                                                { openPanel(Panel.Ambient(wallpaperState.choice)) })
+                                                { openPanel(Panel.Ambient()) })
                                         }
                                     }
                                 }
@@ -669,7 +669,7 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
         is Panel.Collections -> CollectionsPanel(state, actions,
             onLaunch = { dismiss(); actions.launchApp(it) }, onClose = ::closePanel,
             initialCollectionId = open.initialCollectionId)
-        is Panel.Ambient -> AmbientGalleryPanel(open.start, onClose = ::dismiss)
+        is Panel.Ambient -> AmbientExperience(open.start, state.prefs.ambient, actions::editAmbient, onClose = ::dismiss)
         is Panel.ProgramDetails -> {
             val item = state.programs.firstOrNull { it.id == open.id }
             if (item == null) {
@@ -717,7 +717,7 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
                     PanelOption("reset-favorites", "Reset favorites", actions::resetFavorites)) +
                     (if (state.prefs.pinned.isNotEmpty()) listOf(PanelOption("reset-pins", "Reset pins", actions::resetPins)) else emptyList()) +
                     listOf(PanelOption("device-controls", "Device controls") { openPanel(Panel.DeviceControls) },
-                        PanelOption("ambient-gallery", "Ambient gallery") { openPanel(Panel.Ambient(wallpaperState.choice)) },
+                        PanelOption("ambient-gallery", "Ambient gallery") { openPanel(Panel.Ambient()) },
                         PanelOption("collections", "App collections") { openPanel(Panel.Collections()) },
                         PanelOption("close", "Close", ::dismiss)), ::dismiss)
         }

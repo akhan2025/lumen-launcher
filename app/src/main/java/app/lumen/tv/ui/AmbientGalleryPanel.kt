@@ -34,25 +34,32 @@ import androidx.tv.material3.Text
 import app.lumen.tv.data.AmbientGalleryFiles
 import app.lumen.tv.data.AmbientPhoto
 import app.lumen.tv.domain.AmbientGallerySession
+import app.lumen.tv.domain.AmbientCategory
+import app.lumen.tv.domain.AmbientOrder
+import app.lumen.tv.domain.AmbientInterval
 import app.lumen.tv.domain.WallpaperChoice
 import kotlinx.coroutines.delay
 
-private const val AmbientRotationMillis = 60_000L
 private const val AmbientChromeMillis = 5_000L
 
 /** Manual, full-screen exhibit. No system screensaver, wake lock or Home wallpaper mutation. */
 @Composable
-internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
+internal fun AmbientGalleryPanel(
+    start: WallpaperChoice,
+    photos: List<WallpaperChoice>,
+    category: AmbientCategory,
+    order: AmbientOrder,
+    interval: AmbientInterval,
+    exitLabel: String,
+    onClose: () -> Unit,
+) {
     val context = LocalContext.current.applicationContext
-    var session by remember(start) { mutableStateOf<AmbientGallerySession?>(null) }
+    var session by remember(start, photos, order) { mutableStateOf(AmbientGallerySession.create(photos, start, order)) }
     // Keep just the last good frame until the requested photo has decoded.
-    var displayed by remember(start) { mutableStateOf<AmbientPhoto?>(null) }
-    LaunchedEffect(context, start) {
-        session = AmbientGallerySession.create(AmbientGalleryFiles.installed(context), start)
-    }
-    val desired = session?.current
-    LaunchedEffect(context, desired) {
-        val requested = desired ?: return@LaunchedEffect
+    var displayed by remember(start, photos, order) { mutableStateOf<AmbientPhoto?>(null) }
+    val desired = session.current
+    LaunchedEffect(context, start, photos, order, desired) {
+        val requested = desired
         if (requested == WallpaperChoice.Gradient) {
             displayed = null
             return@LaunchedEffect
@@ -60,9 +67,9 @@ internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
         if (displayed?.choice == requested) return@LaunchedEffect
         val next = AmbientGalleryFiles.load(context, requested)
         // A stale result must never overwrite a newer directional request.
-        if (session?.current == requested) {
+        if (session.current == requested) {
             if (next != null) displayed = next
-            else session = session?.unavailable(requested)
+            else session = session.unavailable(requested)
         }
     }
 
@@ -77,7 +84,7 @@ internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
         var chromeVisible by remember { mutableStateOf(true) }
         var interaction by remember { mutableIntStateOf(0) }
         var centerDown by remember { mutableStateOf(false) }
-        val playing = session?.playing == true
+        val playing = session.playing
 
         LaunchedEffect(windowFocused) {
             if (windowFocused) {
@@ -93,14 +100,19 @@ internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
         }
         LaunchedEffect(foreground) {
             if (!foreground) {
-                session = session?.pause()
+                session = session.pause()
                 centerDown = false
             }
         }
-        LaunchedEffect(playing, desired, displayed?.choice, foreground, interaction) {
-            if (!playing || !foreground || desired == null || displayed?.choice != desired) return@LaunchedEffect
-            delay(AmbientRotationMillis)
-            session = session?.step(forward = true)
+        LaunchedEffect(playing, desired, displayed?.choice, foreground, interaction, interval) {
+            if (!playing || !foreground || displayed?.choice != desired) return@LaunchedEffect
+            // Wait through the next Compose frame after publication; do not
+            // include queue/decode time in the dwell interval.
+            withFrameNanos { }
+            delay(interval.millis)
+            if (session.playing && session.current == desired && displayed?.choice == desired) {
+                session = session.step(forward = true)
+            }
         }
         LaunchedEffect(interaction, foreground, displayed?.choice) {
             chromeVisible = true
@@ -120,14 +132,14 @@ internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
                             if (event.type == KeyEventType.KeyDown) centerDown = true
                             else if (event.type == KeyEventType.KeyUp && centerDown) {
                                 centerDown = false
-                                session = session?.togglePlay()
+                                session = session.togglePlay()
                                 interaction++
                             }
                             true
                         }
                         event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> {
                             if (event.type == KeyEventType.KeyDown) {
-                                session = session?.step(forward = event.key == Key.DirectionRight)
+                                session = session.step(forward = event.key == Key.DirectionRight)
                                 interaction++
                             }
                             true
@@ -141,7 +153,7 @@ internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
                 }.focusRequester(requester).focusable(),
         ) {
             val frame = displayed
-            val empty = session?.photos?.isEmpty() == true
+            val empty = session.photos.isEmpty()
             if (frame != null && !empty) {
                 Image(frame.image, contentDescription = null, modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit)
@@ -153,10 +165,12 @@ internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
                             fontFamily = FontFamily.Serif, fontSize = 32.sp)
                         if (empty) {
                             Spacer(Modifier.height(8.dp))
-                            Text("Install a local wallpaper pack to display your photographs and art.",
+                            Text(if (category == AmbientCategory.All)
+                                "Install a local wallpaper pack to display your photographs and art."
+                                else "No local photos in ${category.label}. Choose another collection or install a pack.",
                                 color = Muted, fontSize = 16.sp)
                             Spacer(Modifier.height(10.dp))
-                            Text("Back to Home", color = Color.White, fontSize = 16.sp)
+                            Text(exitLabel, color = Color.White, fontSize = 16.sp)
                         }
                     }
                 }
@@ -164,8 +178,8 @@ internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
             if (chromeVisible && frame != null && !empty) {
                 val margin = if (maxWidth < 720.dp || maxHeight < 460.dp) 24.dp else 48.dp
                 val titleSize = if (maxWidth < 720.dp) 27.sp else 36.sp
-                val photoCount = session?.photos?.size ?: 0
-                val frameIndex = session?.photos?.indexOf(frame.choice)?.plus(1) ?: 0
+                val photoCount = session.photos.size
+                val frameIndex = session.photos.indexOf(frame.choice) + 1
                 val switching = frame.choice != desired
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
@@ -173,8 +187,8 @@ internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text("AMBIENT GALLERY", color = Color(0xFFF0D7AB), fontSize = 11.sp,
-                                letterSpacing = 2.2.sp, fontWeight = FontWeight.Medium)
+                            Text("Ambient Gallery · ${category.label}", color = Color(0xFFF0D7AB), fontSize = 11.sp,
+                                letterSpacing = 1.4.sp, fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(6.dp))
                             Text(frame.choice.label, Modifier.testTag("ambient-title"), color = Color.White,
                                 fontFamily = FontFamily.Serif, fontSize = titleSize,
@@ -190,7 +204,9 @@ internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         if (photoCount > 1) {
-                            Text(if (playing) "Playing    ·    $frameIndex / $photoCount" else "Paused    ·    $frameIndex / $photoCount",
+                            val progress = if (order == AmbientOrder.Ordered) "$frameIndex / $photoCount" else "$photoCount photos"
+                            val status = if (playing) "Playing" else "Paused"
+                            Text("$status · ${order.label} · $progress",
                                 color = Color.White, fontSize = 13.sp,
                                 modifier = Modifier.background(Color(0xAA15191E), RoundedCornerShape(30.dp))
                                     .padding(horizontal = 14.dp, vertical = 9.dp))
