@@ -22,3 +22,34 @@ scripts/install-wallpaper-pack.sh
 The command validates the enrolled TV and local pack, then copies only matching local images into Lumen's app-specific external files directory. It does not upload images or change the system wallpaper.
 
 Choose the image in Lumen's Wallpaper settings. Rotation can be turned off or set to 15 minutes, hourly, or daily. Missing or unreadable wallpaper files fall back to the built-in gradient.
+
+## Ambient gallery
+
+Open **Quick access → Ambient gallery** in any Home layout, **Settings →
+Ambient gallery**, or hold OK on a Scene to begin with that photograph.
+Your selected Home wallpaper and wallpaper rotation preference are unchanged.
+The exhibit starts paused: Left/Right browse the local pack (wrapping at the
+ends), OK starts or pauses a one-minute slideshow, Up/Down reveal the artwork
+caption and controls, and Back returns to the original Home focus. The caption
+and controls hide after five seconds without input. A one-photo pack remains
+manual; an empty or unreadable pack shows a gradient fallback with an exit
+hint. Rotation pauses if the gallery loses focus or the activity backgrounds.
+This is an explicit Lumen panel, not a system screensaver; Android's normal
+sleep/display policy is left unchanged.
+
+Artwork is fitted to the screen without cropping, retaining its original
+aspect ratio. The viewer accepts the same recognized JPEGs below 3 MiB,
+rejects sources above 24 megapixels, and serializes decoding off the UI thread
+to at most 1920×1080 in sRGB; it holds the last good photo during the next
+decode, skips unreadable files, and does not cache a gallery of full-size
+images. The Home backdrop remains separately graded.
+
+To display an optional attribution under a photo's title, add a sidecar such
+as `local-wallpapers/wallpapers/alpine.credit.txt` beside its JPEG. Supply one
+plain UTF-8 line of up to 160 UTF-16 code units (at most 1024 bytes; no control
+or format characters). If no credit is supplied, the built-in known artist
+credit is used for fine-art IDs. The pack importer copies matching sidecars
+to Lumen's app-specific directory; for each imported photo it removes any
+previous sidecar if the replacement contains none. Credit strings remain
+local, are never interpreted as links or uploaded, and are optional. Keep
+the full provenance/license records with your private pack.

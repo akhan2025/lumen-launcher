@@ -96,7 +96,8 @@ internal fun homeRows(
         }
         if (scenes.isNotEmpty()) add(HomeNavRow(HomeSection.Scenes, scenes.map { FocusTarget.Scene(it) }))
         if (moreApps.isNotEmpty()) add(HomeNavRow(HomeSection.Explore, moreApps.map { FocusTarget.ExploreApp(it.id) }))
-        add(HomeNavRow(HomeSection.Quick, inputs.map { FocusTarget.Input(it.id) } + FocusTarget.QuickWallpaper))
+        add(HomeNavRow(HomeSection.Quick, inputs.map { FocusTarget.Input(it.id) } +
+            listOf(FocusTarget.QuickWallpaper, FocusTarget.QuickAmbient)))
     }
 }
 

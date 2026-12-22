@@ -104,6 +104,7 @@ internal fun QuickActionsRail(
     anchor: (FocusTarget) -> Modifier,
     focus: (FocusTarget) -> Unit,
     openWallpaper: () -> Unit,
+    openAmbient: () -> Unit,
 ) {
     RailHeading("Quick access", margin)
     LazyRow(
@@ -136,10 +137,22 @@ internal fun QuickActionsRail(
                 accent = Color(0xFFE5BC8C),
             )
         }
+        item(key = "quick:ambient") {
+            val target = FocusTarget.QuickAmbient
+            QuickAction(
+                label = "Ambient gallery",
+                icon = QuickIcon.Ambient,
+                width = width,
+                modifier = anchor(target),
+                onClick = openAmbient,
+                onFocus = { focus(target) },
+                accent = Color(0xFFF0D7AB),
+            )
+        }
     }
 }
 
-private enum class QuickIcon { Input, Wallpaper }
+private enum class QuickIcon { Input, Wallpaper, Ambient }
 
 /**
  * Keep the item slot the same dimensions as the app gallery for navigation;
@@ -211,6 +224,20 @@ private fun QuickActionArt(label: String, icon: QuickIcon) {
                             drawLine(glyph, Offset(x, .39f * h), Offset(x, .51f * h),
                                 strokeWidth = stroke.width, cap = StrokeCap.Round)
                         }
+                    }
+                    QuickIcon.Ambient -> {
+                        // A display frame with a small play glyph.
+                        drawRoundRect(glyph,
+                            topLeft = Offset(.05f * w, .10f * h),
+                            size = Size(.90f * w, .80f * h),
+                            cornerRadius = CornerRadius(3.dp.toPx()), style = stroke)
+                        val play = Path().apply {
+                            moveTo(.42f * w, .29f * h)
+                            lineTo(.64f * w, .50f * h)
+                            lineTo(.42f * w, .71f * h)
+                            close()
+                        }
+                        drawPath(play, glyph, style = stroke)
                     }
                     QuickIcon.Wallpaper -> {
                         // Landscape-frame symbol: not a synthetic wallpaper.

@@ -16,6 +16,7 @@ sealed class FocusTarget {
     data class ExploreApp(val id: String) : FocusTarget()
     data class Input(val id: String) : FocusTarget()
     object QuickWallpaper : FocusTarget()
+    object QuickAmbient : FocusTarget()
     object ScenePicker : FocusTarget()
     data class Scene(val choice: WallpaperChoice) : FocusTarget()
     object Hdmi : FocusTarget()

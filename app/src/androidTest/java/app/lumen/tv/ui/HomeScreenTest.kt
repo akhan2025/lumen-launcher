@@ -793,4 +793,122 @@ class HomeScreenTest {
         capture("06-essential-sidebar")
     }
 
+    @Test fun ambientGalleryFromQuickAccessAndScenesRestoresFocusWithoutChangingWallpaper() {
+        val root = requireNotNull(ui.activity.getExternalFilesDir(null))
+        // Review captures must never include someone's pre-existing photo pack.
+        org.junit.Assume.assumeTrue(WallpaperChoice.values().mapNotNull { it.filePath }
+            .none { File(root, it).exists() })
+        val created = mutableListOf<File>()
+        try {
+            listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast).forEachIndexed { index, choice ->
+                val photo = File(root, requireNotNull(choice.filePath))
+                requireNotNull(photo.parentFile).mkdirs()
+                created += photo
+                // Purpose-built software gradient for this isolated review only.
+                val bitmap = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+                try {
+                    val colors = if (index == 0) intArrayOf(0xff183043.toInt(), 0xffd19c6a.toInt())
+                        else intArrayOf(0xff203c35.toInt(), 0xff9bb8a3.toInt())
+                    val paint = android.graphics.Paint().apply {
+                        shader = android.graphics.LinearGradient(0f, 0f, 640f, 360f, colors, null,
+                            android.graphics.Shader.TileMode.CLAMP)
+                    }
+                    android.graphics.Canvas(bitmap).drawRect(0f, 0f, 640f, 360f, paint)
+                    photo.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it)) }
+                } finally { bitmap.recycle() }
+            }
+            val credit = File(root, "wallpapers/alpine.credit.txt")
+            if (!credit.exists()) {
+                created += credit
+                credit.writeText("Synthetic emulator review fixture")
+            }
+            start()
+            ui.waitUntil(timeoutMillis = 5_000) {
+                ui.onAllNodes(hasContentDescription("Scene: Matterhorn at twilight"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            key(Key.DirectionDown)
+            tile("The Voyage").assertIsFocused()
+            key(Key.DirectionDown)
+            tile("Scene: Matterhorn at twilight").assertIsFocused()
+            key(Key.DirectionDown)
+            tile("Game console").assertIsFocused()
+            key(Key.DirectionRight)
+            tile("Wallpapers").assertIsFocused()
+            key(Key.DirectionRight)
+            tile("Ambient gallery").assertIsFocused()
+            key(Key.DirectionCenter)
+            fun awaitPhoto(title: String) {
+                ui.waitUntil(timeoutMillis = 5_000) {
+                    ui.onAllNodes(hasTestTag("ambient-title") and hasText(title)).fetchSemanticsNodes().isNotEmpty() &&
+                        ui.onAllNodes(hasTestTag("ambient-surface") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            awaitPhoto("Matterhorn at twilight")
+            if (credit in created) {
+                ui.onNodeWithText("Synthetic emulator review fixture").assertIsDisplayed()
+                val output = File(root, "lumen-native-review").apply { mkdirs() }
+                val image = ui.onNodeWithTag("ambient-surface").captureToImage().asAndroidBitmap()
+                File(output, "07-ambient-gallery.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
+            awaitPhoto("Cape Blanco")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+            awaitPhoto("Matterhorn at twilight")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            ui.onNodeWithText("Playing", substring = true).assertIsDisplayed()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            ui.onNodeWithText("Paused", substring = true).assertIsDisplayed()
+            back()
+            tile("Ambient gallery").assertIsFocused().assertIsDisplayed()
+            key(Key.DirectionUp)
+            tile("Scene: Matterhorn at twilight").assertIsFocused()
+            tile("Scene: Matterhorn at twilight").performSemanticsAction(SemanticsActions.OnLongClick)
+            awaitPhoto("Matterhorn at twilight")
+            back()
+            tile("Scene: Matterhorn at twilight").assertIsFocused()
+            ui.runOnIdle {
+                assertEquals(WallpaperChoice.Gradient, state.value.prefs.wallpaper)
+                assertEquals(emptyList<String>(), calls)
+            }
+        } finally {
+            created.forEach { it.delete() }
+        }
+    }
+
+    @Test fun ambientGalleryWithNoPackCanReturnToHome() {
+        val root = requireNotNull(ui.activity.getExternalFilesDir(null))
+        org.junit.Assume.assumeTrue(WallpaperChoice.values().mapNotNull { it.filePath }
+            .none { File(root, it).exists() })
+        start()
+        key(Key.DirectionUp)
+        key(Key.DirectionUp)
+        tile("Settings").assertIsFocused()
+        key(Key.DirectionCenter)
+        ui.waitUntil(timeoutMillis = 5_000) {
+            ui.onAllNodes(hasContentDescription("Home layout: Gallery") and isFocused())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        // Scroll the menu by key until the new option appears (other settings
+        // additions need not alter this test's hardcoded navigation index).
+        var reached = false
+        repeat(16) {
+            if (!reached) {
+                if (ui.onAllNodes(hasContentDescription("Ambient gallery") and isFocused())
+                        .fetchSemanticsNodes().isNotEmpty()) reached = true
+                else dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            }
+        }
+        ui.onNode(hasContentDescription("Ambient gallery") and isFocused()).assertIsFocused()
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.waitUntil(timeoutMillis = 5_000) {
+            ui.onAllNodes(hasText("No photos available")).fetchSemanticsNodes().isNotEmpty()
+        }
+        back()
+        tile("Settings").assertIsFocused()
+        ui.runOnIdle { assertEquals(emptyList<String>(), calls) }
+    }
+
 }

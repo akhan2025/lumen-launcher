@@ -87,5 +87,8 @@ class HomeNavigationTest {
         assertEquals(FocusTarget.Input("hdmi1"), next(FocusTarget.AllApps, HomeDirection.Down, graph))
         assertEquals(FocusTarget.QuickWallpaper, next(FocusTarget.Input("hdmi1"), HomeDirection.Right, graph))
         assertNull(next(FocusTarget.QuickWallpaper, HomeDirection.Down, graph))
+        assertEquals(FocusTarget.QuickAmbient, next(FocusTarget.QuickWallpaper, HomeDirection.Right, graph))
+        assertEquals(FocusTarget.QuickWallpaper, next(FocusTarget.QuickAmbient, HomeDirection.Left, graph))
+        assertNull(next(FocusTarget.QuickAmbient, HomeDirection.Right, graph))
     }
 }
