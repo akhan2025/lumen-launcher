@@ -163,6 +163,7 @@ internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
             }
             if (chromeVisible && frame != null && !empty) {
                 val margin = if (maxWidth < 720.dp || maxHeight < 460.dp) 24.dp else 48.dp
+                val titleSize = if (maxWidth < 720.dp) 27.sp else 36.sp
                 val photoCount = session?.photos?.size ?: 0
                 val frameIndex = session?.photos?.indexOf(frame.choice)?.plus(1) ?: 0
                 val switching = frame.choice != desired
@@ -176,7 +177,7 @@ internal fun AmbientGalleryPanel(start: WallpaperChoice, onClose: () -> Unit) {
                                 letterSpacing = 2.2.sp, fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(6.dp))
                             Text(frame.choice.label, Modifier.testTag("ambient-title"), color = Color.White,
-                                fontFamily = FontFamily.Serif, fontSize = if (maxWidth < 720.dp) 27.sp else 36.sp,
+                                fontFamily = FontFamily.Serif, fontSize = titleSize,
                                 lineHeight = 40.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             (frame.credit ?: frame.choice.artist)?.let { credit ->
                                 Text(credit, color = Color(0xFFE5E1D8), fontSize = 15.sp,
