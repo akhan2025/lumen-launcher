@@ -99,9 +99,10 @@ def decode(root: Path, profgen: Path, scratch: Path, label: str) -> str:
     decoded = scratch / f"{label}.txt"
     with zipfile.ZipFile(apk) as z:
         binary.write_bytes(z.read("assets/dexopt/baseline.prof"))
+    # SDK 16.0 uses a standalone boolean flag (strict defaults to true).
     subprocess.run([str(profgen), "dumpProfile", "--profile", str(binary),
                     "--apk", str(apk), "--map", str(mapping),
-                    "--strict", "true", "--output", str(decoded)], check=True)
+                    "--strict", "--output", str(decoded)], check=True)
     if not decoded.is_file() or decoded.stat().st_size == 0:
         raise ValueError(f"{label}: strict SDK decoder returned no rules")
     return decoded.read_text(encoding="utf-8")
@@ -167,7 +168,7 @@ def accept(control: Path, candidate: Path, provenance: dict, profgen: Path,
         "candidate_apk_sha256": sha256((candidate / APK).read_bytes()),
         "control_mapping_sha256": sha256((control / MAPPING).read_bytes()),
         "candidate_mapping_sha256": sha256((candidate / MAPPING).read_bytes()),
-        "decoder": "Android SDK cmdline-tools 16.0 profgen dumpProfile --strict true",
+        "decoder": "Android SDK cmdline-tools 16.0 profgen dumpProfile --strict",
         "status": "compiled profile acceptance only; not installed or performance-validated",
     })
     return evidence

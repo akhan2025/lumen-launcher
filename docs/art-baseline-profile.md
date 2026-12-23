@@ -153,15 +153,17 @@ APKs, mappings, decoded profiles or signing material.
 
 The packaging workflow pins Android SDK command-line tools 16.0 (archive
 12266719) and verifies the official `profgen` executable and tool revision;
-it fails rather than substituting a parser or relaxing strict mode. For
+it fails rather than substituting a parser or relaxing strict mode. In this
+pinned CLI, `--strict` is a standalone boolean flag (strict is also the
+default), not a flag followed by a value. For
 each APK, extract its `assets/dexopt/baseline.prof` locally and decode using that
 APK and its own release mapping:
 
 ```sh
 profgen dumpProfile --profile candidate.prof --apk candidate.apk \
-  --map candidate-mapping.txt --strict true --output candidate-decoded.txt
+  --map candidate-mapping.txt --strict --output candidate-decoded.txt
 profgen dumpProfile --profile control.prof --apk control.apk \
-  --map control-mapping.txt --strict true --output control-decoded.txt
+  --map control-mapping.txt --strict --output control-decoded.txt
 python3 scripts/profile/verify_profile.py \
   --source app/src/main/baseline-prof.txt \
   --control-decoded control-decoded.txt --candidate-decoded candidate-decoded.txt \
