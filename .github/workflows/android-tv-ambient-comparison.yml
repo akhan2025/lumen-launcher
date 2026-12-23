@@ -1,8 +1,13 @@
 name: Android TV paired ambient benchmark
 
-# Deliberately opt in: this is a longer source-level experiment, not a
-# required check or a physical device test.
+# This longer experiment runs only on the dedicated stacked optimization PR
+# or an explicitly dispatched run, not general launcher changes.
 on:
+  pull_request:
+    branches: [feature/personal-exhibitions]
+    paths:
+      - 'scripts/benchmark/ambient_compare.py'
+      - '.github/workflows/android-tv-ambient-comparison.yml'
   workflow_dispatch:
 
 permissions:
@@ -17,6 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
