@@ -1,0 +1,80 @@
+# Ambient gallery performance
+
+## Measured problem and candidate changes
+
+The baseline debug Android TV emulator report at PR #32 commit `5c8aa76`
+used the 49-entry, 2560×1440 synthetic catalog and six deterministic JPEG
+variants (75 measured observations over five repetitions, plus separate
+warm-up). Library opening and returning were the largest median
+interaction latencies: 988 ms and 736 ms respectively. First artwork was
+503 ms, next/previous artwork 139/134 ms, and D-pad focus 126 ms.
+These wall-clock observations include instrumentation/Compose synchronization,
+not physical pixels or hardware timing.
+
+The source revealed two avoidable costs:
+
+- Returning from an exhibit advanced the scan revision and immediately
+  restarted representative loading for the *old* pack while a new header
+  scan was in flight. It could then cancel and restart that work again.
+  The refresh now publishes one revision-tagged catalog snapshot. Preview
+  work waits for the matching scan instead of working on superseded metadata.
+- The index re-decoded its five representative previews after every exhibit.
+  While the library is open, only those representative bitmaps may be
+  retained. A custom preview is reused only when its full manifest entry
+  (including credit and both digests) matches and fresh reads of the original
+  and the actual preview source pass content verification. If a thumbnail
+  is missing, invalid or replaced, the verified original is the fallback.
+  Legacy wallpapers have no manifest digest, so their thumbnails are not
+  reused across scans. The map is pruned to current representative entries
+  and discarded when closing the experience.
+
+Metadata/header checks still run on each entry and exhibit return. Missing
+files and bounded header failures cannot become installed entries through a
+cache. Full-resolution art has no prefetch/bitmap cache, and rendering always
+uses the verified bytes, not a second unverified open. For manifest-bound
+JPEGs, the read allocates only the expected length, rejects truncation and
+unexpected trailing data, and matches SHA-256 hex without formatting strings
+per digest byte. Canonical-path, byte, dimension and digest constraints are
+unchanged. No modified-time trust or acceptance of stale attributed pixels
+was introduced.
+
+At most five representative images, each fitted to 320×180 (or a smaller
+portrait fitted inside those bounds), are retained across one index refresh.
+An old bitmap may remain briefly during a replacement decode until dismissed
+by the UI/GC. The serialized decoder admits one requested decode at a time,
+preserving the last-good exhibit frame and cancellation checks. The old
+preview is not presented after a refresh until its exact source is
+revalidated. No artwork metadata, image cache or traces are uploaded.
+
+## Profiling and evidence
+
+The existing native benchmark remains a comparable 75-event route. New
+reports additionally include five observations of process-wide PSS and
+allocated heaps after closing the gallery, and a separate five-repetition
+component probe (open and return each) that measures first observed index
+semantics, target focus and all representative images independently. Those
+milestones have the same input origin, may overlap and are not isolated I/O
+durations. See [Testing](testing.md#ambient-exhibition-microbenchmark-disposable-emulator).
+
+Internal Android trace sections can separate work on the IO thread if a
+developer explicitly profiles an isolated emulator:
+
+- `lumen.ambient.legacyHeaders`, `lumen.ambient.manifest`, `lumen.ambient.headers`
+  for legacy discovery, manifest validation and custom header scan.
+- `lumen.ambient.verifyPreviewOriginal`, `lumen.ambient.previewOriginalHeader`,
+  `lumen.ambient.verifyThumbnail` for preview source verification.
+- `lumen.ambient.decodeThumbnail`, `lumen.ambient.decodePreviewOriginal`
+  for preview decoding (no decode section when a bitmap was safely reused).
+- `lumen.ambient.verifyPhoto`, `lumen.ambient.decodePhoto` for selected artwork.
+
+Trace sections are synchronous, lightweight when disabled, and contain only
+fixed operation names—not paths, IDs, photo content or credits. They do not
+automatically record or publish traces. Compare identical fixture hashes,
+viewports, APK build type, emulator, instrumentation and route. Keep raw
+private and use medians, sample counts, nearest-rank p95 and ranges. Compare
+process memory and gfxinfo only as aggregate observations; neither measures
+an individual photo's presentation or real Bravia performance.
+
+These changes are source-level hypotheses until the paired benchmark and
+native 720p/1080p regression runs are complete. Do not claim a speedup or
+physical-device improvement from passing unit tests.

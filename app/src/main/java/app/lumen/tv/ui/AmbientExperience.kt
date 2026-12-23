@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import app.lumen.tv.data.AmbientGalleryFiles
+import app.lumen.tv.data.AmbientPreview
 import app.lumen.tv.domain.*
 
 private sealed interface AmbientScreen {
@@ -16,6 +17,8 @@ private sealed interface AmbientScreen {
     data class PersonalExhibit(val id: String, val name: String, val photos: List<AmbientEntry>) : AmbientScreen
     data class Exhibit(val category: AmbientCategory, val start: AmbientEntry = WallpaperChoice.Gradient) : AmbientScreen
 }
+
+private data class AmbientLibrarySnapshot(val revision: Int, val pack: List<AmbientEntry>)
 
 /** One local library scan on entry and after an exhibit returns; never scan
  * the pack during ordinary remote navigation. Scene entry is session-only. */
@@ -33,13 +36,13 @@ internal fun AmbientExperience(
         else AmbientScreen.Library)
     }
     var scanRevision by remember { mutableIntStateOf(0) }
-    var installed by remember(context) { mutableStateOf<List<AmbientEntry>?>(null) }
+    var installed by remember(context) { mutableStateOf<AmbientLibrarySnapshot?>(null) }
     LaunchedEffect(context, scanRevision) {
-        installed = AmbientGalleryFiles.installed(context)
+        installed = AmbientLibrarySnapshot(scanRevision, AmbientGalleryFiles.installed(context))
     }
     var viewedCategory by remember(scene) { mutableStateOf<AmbientCategory?>(null) }
     var libraryFocus by remember(scene) { mutableStateOf<String?>(null) }
-    val pack = installed
+    val pack = installed?.pack
     if (pack == null) {
         ModalPanel("Ambient gallery", "Opening local library…", listOf(PanelOption("back", "Back", onClose)), onClose)
         return
@@ -48,6 +51,12 @@ internal fun AmbientExperience(
     // The index and its settings share at most five bounded previews. A
     // preference dialog does not trigger duplicate decodes. Direct Scene
     // entry and exhibit browsing never queue this thumbnail work.
+    // Only publish previews verified for the current scan. A return refresh
+    // must not start decoding old representatives before its new pack arrives.
+    // Hold at most the previous/current five representative images in this
+    // experience; unchanged digests can avoid re-decoding after revalidation.
+    val scanReady = installed?.revision == scanRevision
+    var previousPreviews by remember(context) { mutableStateOf<Map<AmbientEntry, AmbientPreview>>(emptyMap()) }
     var previews by remember(pack, scanRevision) { mutableStateOf<Map<AmbientEntry, ImageBitmap>>(emptyMap()) }
     val representatives = remember(pack) {
         val categoryFirst = AmbientCategory.values().filterNot { it == AmbientCategory.All }
@@ -59,12 +68,16 @@ internal fun AmbientExperience(
         categoryFirst + (AmbientCategory.All to (all.firstOrNull { it !in used } ?: all.firstOrNull()))
     }
     val exhibitOpen = screen is AmbientScreen.Exhibit || screen is AmbientScreen.PersonalExhibit
-    LaunchedEffect(context, representatives, scanRevision, exhibitOpen) {
-        if (scene != null || exhibitOpen) return@LaunchedEffect
-        for (entry in representatives.values.filterNotNull().distinct()) {
-            AmbientGalleryFiles.thumbnail(context, entry)?.let { image ->
-                previews = previews + (entry to image)
-            }
+    LaunchedEffect(context, representatives, scanRevision, scanReady, exhibitOpen) {
+        if (scene != null || exhibitOpen || !scanReady) return@LaunchedEffect
+        val wanted = representatives.values.filterNotNull().distinct()
+        previousPreviews = previousPreviews.filterKeys { it in wanted }
+        for (entry in wanted) {
+            if (entry in previews) continue
+            val verified = AmbientGalleryFiles.representative(context, entry, previousPreviews[entry])
+            previousPreviews = if (verified != null && entry is AmbientCatalogEntry)
+                previousPreviews + (entry to verified) else previousPreviews - entry
+            if (verified != null) previews = previews + (entry to verified.image)
         }
     }
 

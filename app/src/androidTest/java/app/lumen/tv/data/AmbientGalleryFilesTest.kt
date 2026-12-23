@@ -98,6 +98,76 @@ class AmbientGalleryFilesTest {
         }
     }
 
+    @Test fun representativeReuseReverifiesBothSourcesAndCompleteMetadata() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = requireNotNull(context.getExternalFilesDir(null))
+        val folder = File(root, "ambient")
+        assumeTrue(!folder.exists())
+        check(folder.mkdir())
+        try {
+            val photo = File(folder, "reuse-fixture.jpg")
+            val thumbs = File(folder, "thumbs")
+            check(thumbs.mkdir())
+            val thumbnail = File(thumbs, photo.name)
+            fun jpeg(file: File, width: Int, height: Int, color: Int): ByteArray {
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                try {
+                    bitmap.eraseColor(color)
+                    file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+                    return file.readBytes()
+                } finally { bitmap.recycle() }
+            }
+            fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val originalBytes = jpeg(photo, 640, 360, 0xff334455.toInt())
+            val thumbnailBytes = jpeg(thumbnail, 160, 90, 0xff667788.toInt())
+            val entry = requireNotNull(ambientCatalogEntry("reuse-fixture", "Synthetic fixture", "Fixture",
+                "landscapes", "Initial caption", originalBytes.size, hash(originalBytes),
+                thumbnailBytes.size, hash(thumbnailBytes)))
+            val first = requireNotNull(AmbientGalleryFiles.representative(context, entry))
+            assertTrue(first.sourceIsThumbnail)
+            assertSame(first, AmbientGalleryFiles.representative(context, entry, first))
+
+            // A different manifest record, even with identical image bytes,
+            // must not silently reuse the old artwork identity or attribution.
+            val editedCredit = entry.copy(credit = "New caption")
+            val updated = requireNotNull(AmbientGalleryFiles.representative(context, editedCredit, first))
+            assertNotSame(first, updated)
+            assertEquals(editedCredit, updated.entry)
+
+            fun corruptSameSize(file: File, bytes: ByteArray) {
+                val modified = file.lastModified()
+                file.writeBytes(bytes.copyOf().apply {
+                    this[lastIndex - 2] = (this[lastIndex - 2].toInt() xor 1).toByte()
+                })
+                // Preserve mtime where supported; no verification relies on it.
+                file.setLastModified(modified)
+                assertEquals(bytes.size.toLong(), file.length())
+            }
+
+            corruptSameSize(photo, originalBytes)
+            assertNull(AmbientGalleryFiles.representative(context, entry, first))
+            assertNull(AmbientGalleryFiles.load(context, entry))
+            photo.writeBytes(originalBytes)
+            // Neither actual pixels nor an old preview should survive a
+            // thumbnail replacement whose bytes no longer match its digest.
+            corruptSameSize(thumbnail, thumbnailBytes)
+            val fallback = requireNotNull(AmbientGalleryFiles.representative(context, entry, first))
+            assertFalse(fallback.sourceIsThumbnail)
+            assertNotSame(first, fallback)
+            assertEquals(320, fallback.image.width)
+            assertSame(fallback, AmbientGalleryFiles.representative(context, entry, fallback))
+            thumbnail.writeBytes(thumbnailBytes)
+            val recovered = requireNotNull(AmbientGalleryFiles.representative(context, entry, fallback))
+            assertTrue(recovered.sourceIsThumbnail)
+            assertNotSame(fallback, recovered)
+            photo.delete()
+            assertNull(AmbientGalleryFiles.representative(context, entry, recovered))
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun catalogParserRejectsOversizeDepthInvalidUtf8AndUnknownVersion() {
         assertTrue(AmbientCatalogFiles.decode(ByteArray(AmbientCatalogMaxBytes + 1)).isEmpty())
         assertTrue(AmbientCatalogFiles.decode(byteArrayOf(0xff.toByte())).isEmpty())

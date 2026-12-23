@@ -71,3 +71,16 @@ internal fun ambientCatalogEntry(
     return AmbientCatalogEntry(slug, label, artist, category, safeCredit, bytes, sha256,
         thumbnailBytes, thumbnailSha256)
 }
+
+/** Compare a SHA-256 digest with canonical lowercase hex, without allocating
+ * a formatted hex string. Every byte (including leading zeroes) is checked. */
+internal fun sha256HexMatches(digest: ByteArray, expected: String): Boolean {
+    if (digest.size != 32 || expected.length != 64) return false
+    val hex = "0123456789abcdef"
+    for (index in digest.indices) {
+        val value = digest[index].toInt() and 0xff
+        if (hex[value ushr 4] != expected[index * 2] ||
+            hex[value and 0x0f] != expected[index * 2 + 1]) return false
+    }
+    return true
+}

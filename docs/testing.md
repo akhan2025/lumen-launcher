@@ -201,6 +201,15 @@ python3 -m unittest discover -s scripts/benchmark -p 'test_ambient_report.py'
 ```
 
 The validator fails missing, duplicate, wrong-target or incomplete samples.
+New runs additionally record settled process PSS and allocated heaps after
+closing the gallery in each of the five measured repetitions, without forcing
+GC. A separate five-repetition open/return workload observes metadata/index
+semantics, focused card and all previews independently. These timings share
+the same origin; their phases overlap and include layout/observer overhead.
+The primary 75-event workload retains its original semantics queries.
+For internal I/O/decode trace sections and the integrity policy, see
+[Ambient performance](ambient-performance.md).
+
 It reports the median, nearest-rank p95 and range of each metric. For
 small per-repetition groups, p95 is often the maximum; treat this as
 descriptive evidence, not a tail-latency estimate. Durations are actual

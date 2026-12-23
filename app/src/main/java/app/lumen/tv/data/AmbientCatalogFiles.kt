@@ -19,11 +19,18 @@ import org.json.JSONException
  * match their digest before any pixels or manifest attribution are presented. */
 internal object AmbientCatalogFiles {
     fun installed(root: File): List<AmbientCatalogEntry> {
-        val file = source(root, "ambient/catalog.json") ?: return emptyList()
-        val bytes = readBounded(file, AmbientCatalogMaxBytes) ?: return emptyList()
-        return decode(bytes).filter { entry ->
-            val photo = source(root, entry.filePath) ?: return@filter false
-            photo.length() == entry.byteSize.toLong() && jpegHeader(photo, entry.byteSize, false)
+        val base = try { root.canonicalFile } catch (_: IOException) { return emptyList() }
+            catch (_: SecurityException) { return emptyList() }
+        val entries = ambientTrace("lumen.ambient.manifest") {
+            val file = sourceFromBase(base, "ambient/catalog.json") ?: return emptyList()
+            val bytes = readBounded(file, AmbientCatalogMaxBytes) ?: return emptyList()
+            decode(bytes)
+        }
+        return ambientTrace("lumen.ambient.headers") {
+            entries.filter { entry ->
+                val photo = sourceFromBase(base, entry.filePath) ?: return@filter false
+                photo.length() == entry.byteSize.toLong() && jpegHeader(photo, entry.byteSize, false)
+            }
         }
     }
 
@@ -41,20 +48,27 @@ internal object AmbientCatalogFiles {
     private fun verified(root: File, path: String, expectedBytes: Int, hash: String, limit: Int): ByteArray? {
         if (expectedBytes !in 1 until limit) return null
         val file = source(root, path) ?: return null
-        if (file.length() != expectedBytes.toLong()) return null
-        val bytes = readBounded(file, expectedBytes) ?: return null
-        if (bytes.size != expectedBytes || bytes.size < 4 ||
+        val bytes = readExact(file, expectedBytes) ?: return null
+        if (bytes.size < 4 ||
             bytes[0] != 0xff.toByte() || bytes[1] != 0xd8.toByte() ||
             bytes[bytes.lastIndex - 1] != 0xff.toByte() || bytes.last() != 0xd9.toByte()) return null
+        // Compare each digest nibble directly to the validated manifest hex.
+        // Avoid 32 allocations/locale-formatting calls on every verification.
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        return bytes.takeIf { digest == hash }
+        return bytes.takeIf { sha256HexMatches(digest, hash) }
     }
 
     // Canonical equality (not only prefix containment) rejects aliases and
     // symlinked intermediates, even when they point into the app's own files.
     internal fun source(root: File, path: String): File? = try {
-        val base = root.canonicalFile
+        sourceFromBase(root.canonicalFile, path)
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
+    private fun sourceFromBase(base: File, path: String): File? = try {
         val expected = File(base, path).absoluteFile
         val actual = expected.canonicalFile
         actual.takeIf { actual == expected && actual.path.startsWith(base.path + File.separator) &&
@@ -63,6 +77,30 @@ internal object AmbientCatalogFiles {
         null
     } catch (_: SecurityException) {
         null
+    }
+
+    /** Manifest-bound bytes have a known length: allocate once, read exactly
+     * that many bytes, then probe EOF. A concurrent truncation or growth is
+     * rejected, even if the observed file length matched just before open. */
+    private fun readExact(file: File, expectedBytes: Int): ByteArray? {
+        return try {
+            if (file.length() != expectedBytes.toLong()) return null
+            val bytes = ByteArray(expectedBytes)
+            file.inputStream().use { stream ->
+                var count = 0
+                while (count < bytes.size) {
+                    val n = stream.read(bytes, count, bytes.size - count)
+                    if (n <= 0) return null
+                    count += n
+                }
+                if (stream.read() != -1) return null
+            }
+            bytes
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
     }
 
     internal fun readBounded(file: File, maxBytes: Int): ByteArray? = try {

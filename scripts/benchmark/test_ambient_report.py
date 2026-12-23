@@ -77,6 +77,34 @@ class AmbientReportTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 summarize(report)
 
+    def test_optional_readiness_and_memory_validate_independent_samples(self):
+        report = valid_report()
+        report["libraryReadiness"] = [
+            {"rep": rep, "operation": op, "indexMs": 100 + rep, "focusMs": 200 + rep,
+             "previewsMs": 400 + rep}
+            for rep in range(1, 6) for op in ("library_open", "return_library")
+        ]
+        report["memory"] = [
+            {"rep": rep, "totalPssKb": 400000 + rep, "nativePssKb": 1234, "dalvikPssKb": 5678,
+             "otherPssKb": 300000, "nativeHeapAllocatedBytes": 55000000, "javaHeapUsedBytes": 44000000}
+            for rep in range(1, 6)
+        ]
+        result = summarize(report)
+        self.assertEqual(result["library_readiness"]["library_open"]["indexMs"]["n"], 5)
+        self.assertEqual(result["library_readiness"]["return_library"]["previewsMs"]["median_ms"], 403)
+        self.assertEqual(result["memory"]["totalPssKb"],
+                         {"n": 5, "median": 400003, "min": 400001, "max": 400005})
+        for mutate in (lambda r: r["libraryReadiness"].pop(),
+                       lambda r: r["libraryReadiness"][0].update(operation="return_library"),
+                       lambda r: r["libraryReadiness"][0].update(focusMs=float("inf")),
+                       lambda r: r["memory"].pop(),
+                       lambda r: r["memory"][0].update(totalPssKb=0),
+                       lambda r: r["memory"][0].update(nativePssKb=True)):
+            bad = copy.deepcopy(report)
+            mutate(bad)
+            with self.assertRaises(ValueError):
+                summarize(bad)
+
     def test_optional_process_frame_stats_are_validated_not_attributed_to_photo(self):
         report = valid_report()
         report["gfxinfoProcessWide"] = {"available": True, "frames": 100, "jankyFrames": 18, "p95Ms": 35}

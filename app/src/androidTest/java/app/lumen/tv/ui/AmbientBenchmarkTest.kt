@@ -2,6 +2,7 @@ package app.lumen.tv.ui
 
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.Debug
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -131,8 +132,47 @@ class AmbientBenchmarkTest {
 
     private fun libraryReady(label: String): Boolean {
         if (!focusReady(label)) return false
+        return previewsReady()
+    }
+
+    private fun previewsReady(): Boolean {
         val matcher = previewTags.map { hasTestTag("ambient-preview:$it") }.reduce { a, b -> a or b }
         return ui.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().size == previewTags.size
+    }
+
+    // In a separate workload, independently observe metadata/index publication,
+    // focus and all representative images. All three durations have the same
+    // origin and can overlap; none is a direct filesystem or GPU duration.
+    private fun observeLibrary(rep: Int, operation: String, input: () -> Unit): JSONObject {
+        val start = SystemClock.elapsedRealtimeNanos()
+        fun elapsed() = (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0
+        var indexMs: Double? = null
+        var focusMs: Double? = null
+        var previewsMs: Double? = null
+        input()
+        ui.waitUntil(10_000) {
+            if (indexMs == null && ui.onAllNodes(hasTestTag("ambient-library"), useUnmergedTree = true)
+                    .fetchSemanticsNodes().size == 1) indexMs = elapsed()
+            if (focusMs == null && focusReady("All")) focusMs = elapsed()
+            if (previewsMs == null && previewsReady()) previewsMs = elapsed()
+            indexMs != null && focusMs != null && previewsMs != null
+        }
+        return JSONObject().put("rep", rep).put("operation", operation)
+            .put("indexMs", requireNotNull(indexMs)).put("focusMs", requireNotNull(focusMs))
+            .put("previewsMs", requireNotNull(previewsMs))
+    }
+
+    private fun settledMemory(rep: Int): JSONObject {
+        // Same process as the target activity. Observe after closing the
+        // library and waiting for UI idle; no forced GC or trim command.
+        val info = Debug.MemoryInfo()
+        Debug.getMemoryInfo(info)
+        val runtime = Runtime.getRuntime()
+        return JSONObject().put("rep", rep)
+            .put("totalPssKb", info.totalPss).put("nativePssKb", info.nativePss)
+            .put("dalvikPssKb", info.dalvikPss).put("otherPssKb", info.otherPss)
+            .put("nativeHeapAllocatedBytes", Debug.getNativeHeapAllocatedSize())
+            .put("javaHeapUsedBytes", runtime.totalMemory() - runtime.freeMemory())
     }
 
     private fun artworkReady(index: Int): Boolean =
@@ -236,10 +276,27 @@ class AmbientBenchmarkTest {
             }
             cycle(0, warmup)
             val reset = runCatching { gfxInfo(reset = true) }.isSuccess
-            (1..repetitions).forEach { cycle(it, samples) }
+            val memory = JSONArray()
+            (1..repetitions).forEach {
+                cycle(it, samples)
+                memory.put(settledMemory(it))
+            }
             val frames = if (reset) runCatching { frameSummary(gfxInfo()) }
                 .getOrElse { JSONObject().put("available", false) }
                 else JSONObject().put("available", false)
+            // Do not add extra readiness queries to the primary measured
+            // route. Profile these component milestones in a separate pass
+            // after its frame counters and settled memory have been captured.
+            val readiness = JSONArray()
+            (1..repetitions).forEach { rep ->
+                readiness.put(observeLibrary(rep, "library_open") { ui.runOnIdle { open.value = true } })
+                key(KeyEvent.KEYCODE_DPAD_CENTER)
+                ui.waitUntil(10_000) { artworkReady(0) }
+                readiness.put(observeLibrary(rep, "return_library") { key(KeyEvent.KEYCODE_BACK) })
+                key(KeyEvent.KEYCODE_BACK)
+                ui.waitUntil(10_000) { !open.value }
+                ui.waitForIdle()
+            }
             val bounds = ui.activity.windowManager.maximumWindowMetrics.bounds
             val report = JSONObject().put("version", 1).put("fixture", fixtureInfo)
                 .put("build", "debug-instrumented-emulator")
@@ -247,6 +304,7 @@ class AmbientBenchmarkTest {
                     .put("densityDpi", ui.activity.resources.displayMetrics.densityDpi))
                 .put("repetitions", repetitions).put("warmup", warmup).put("samples", samples)
                 .put("gfxinfoProcessWide", frames)
+                .put("libraryReadiness", readiness).put("memory", memory)
             output.mkdirs()
             val summary = File(output, "summary.json")
             check(summary.createNewFile())
