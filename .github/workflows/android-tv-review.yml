@@ -6,6 +6,7 @@ on:
     paths:
       - 'app/**'
       - 'scripts/tests/verify_ambient_review.py'
+      - 'scripts/benchmark/ambient_report.py'
       - '.github/workflows/android-tv-review.yml'
   workflow_dispatch:
 
@@ -93,6 +94,18 @@ jobs:
           # Collect feature screenshots even if the test process exits nonzero.
           adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-after-suite || true
           python3 scripts/tests/verify_ambient_review.py native-review/screens-after-suite 1920 1080 || failed=1
+
+          # Independent opt-in benchmark, with a new process and fixed synthetic
+          # 49-entry catalog. Require a complete result, not merely an assumption
+          # skip or a successful instrumentation exit.
+          adb -s "$serial" shell am force-stop app.lumen.tv
+          run_native_stage ambient-benchmark-tests -e lumenAmbientBenchmark true -e class 'app.lumen.tv.ui.AmbientBenchmarkTest#measureSyntheticCatalogNavigationAndTransitions'
+          if adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-ambient-benchmark/summary.json native-review/ambient-benchmark-raw.json; then
+            python3 scripts/benchmark/ambient_report.py native-review/ambient-benchmark-raw.json > native-review/ambient-benchmark-summary.json || failed=1
+            cat native-review/ambient-benchmark-summary.json
+          else
+            failed=1
+          fi
 
           # A second, smaller TV viewport checks the exhibition navigation
           # without re-running every unrelated Home test. These are synthetic
