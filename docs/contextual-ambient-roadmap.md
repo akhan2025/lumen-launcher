@@ -101,6 +101,7 @@ includes no downloaded photographs or privately obtained artwork.
 | [#33](https://github.com/akhan2025/lumen-launcher/issues/33) | Personal and themed exhibitions: stable bounded local memberships and a remote-friendly editor |
 | [#34](https://github.com/akhan2025/lumen-launcher/issues/34) | Optional local-time exhibition rules, resolved at entry rather than background alarms |
 | [#35](https://github.com/akhan2025/lumen-launcher/issues/35) | Off-by-default gallery activation only while Lumen Home is visible and inactive |
+| [#36](https://github.com/akhan2025/lumen-launcher/issues/36) | Profile gallery entry/return, avoid redundant scanning and verify measured latency improvements |
 
 Implement and review these independently, after the exhibition runtime gate.
 Prefer a stable selection identity shared by fixed categories and user
