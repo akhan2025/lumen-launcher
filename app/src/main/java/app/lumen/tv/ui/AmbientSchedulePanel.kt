@@ -55,10 +55,13 @@ internal fun AmbientSchedulePanel(
     }
     @Composable
     fun panel(title: String, detail: String?, options: List<PanelOption>, default: String? = null, detailLines: Int? = null) {
-        key(page) {
+        // Bind callbacks to this panel identity: a closing dialog can report
+        // focus after the next page is already selected.
+        val panelPage = page
+        key(panelPage) {
             ModalPanel(title, detail, options, ::back, detailMaxLines = detailLines,
-                initialFocusKey = rememberedFocus[page] ?: default,
-                onFocusChanged = { rememberedFocus[page] = it })
+                initialFocusKey = rememberedFocus[panelPage] ?: default,
+                onFocusChanged = { rememberedFocus[panelPage] = it })
         }
     }
 
