@@ -18,15 +18,23 @@ The source revealed two avoidable costs:
   scan was in flight. It could then cancel and restart that work again.
   The refresh now publishes one revision-tagged catalog snapshot. Preview
   work waits for the matching scan instead of working on superseded metadata.
-- The index re-decoded its five representative previews after every exhibit.
-  While the library is open, only those representative bitmaps may be
-  retained. A custom preview is reused only when its full manifest entry
-  (including credit and both digests) matches and fresh reads of the original
-  and the actual preview source pass content verification. If a thumbnail
-  is missing, invalid or replaced, the verified original is the fallback.
-  Legacy wallpapers have no manifest digest, so their thumbnails are not
-  reused across scans. The map is pruned to current representative entries
-  and discarded when closing the experience.
+- The first candidate retained up to five representative bitmaps across
+  exhibit returns only after fresh original and preview digest verification.
+  Paired debug-emulator results were mixed and process PSS rose. A separate
+  candidate trace suggested preview decoding itself was inexpensive, so the
+  next candidate drops that retention and reconstructs its bounded set of
+  previews for every completed scan. The duplicate-refresh fix remains.
+- Legacy discovery previously resolved the external-files root for each
+  wallpaper ID, even without a local wallpaper directory. It now resolves
+  the root once and skips missing directories before per-photo header probes.
+- On return within one open gallery experience, only parsed manifest metadata
+  and bounded manifest bytes (at most 256 KiB) may be reused. Each scan opens
+  the canonical manifest afresh and compares its bytes exactly. Changed or
+  removed manifests never reuse the old metadata. Even with an unchanged
+  manifest, each current photo's presence, length and header are checked
+  again. Selected images and representative previews still verify their
+  original/preview bytes, and invalid thumbnails fall back to the verified
+  original. No global or timestamp-keyed metadata/image cache is used.
 
 Metadata/header checks still run on each entry and exhibit return. Missing
 files and bounded header failures cannot become installed entries through a
@@ -39,12 +47,12 @@ unchanged. No modified-time trust or acceptance of stale attributed pixels
 was introduced.
 
 At most five representative images, each fitted to 320×180 (or a smaller
-portrait fitted inside those bounds), are retained across one index refresh.
-An old bitmap may remain briefly during a replacement decode until dismissed
-by the UI/GC. The serialized decoder admits one requested decode at a time,
-preserving the last-good exhibit frame and cancellation checks. The old
-preview is not presented after a refresh until its exact source is
-revalidated. No artwork metadata, image cache or traces are uploaded.
+portrait fitted inside those bounds), are retained for the current index scan,
+not across a refresh. The serialized decoder admits one requested decode at a
+time, preserving the last-good exhibit frame and cancellation checks. A
+preview is not presented after a refresh until its exact source is revalidated.
+The manifest snapshot is discarded when closing the experience. No artwork
+metadata, image cache or raw traces are uploaded.
 
 ## Profiling and evidence
 
@@ -64,7 +72,7 @@ developer explicitly profiles an isolated emulator:
 - `lumen.ambient.verifyPreviewOriginal`, `lumen.ambient.previewOriginalHeader`,
   `lumen.ambient.verifyThumbnail` for preview source verification.
 - `lumen.ambient.decodeThumbnail`, `lumen.ambient.decodePreviewOriginal`
-  for preview decoding (no decode section when a bitmap was safely reused).
+  for preview decoding.
 - `lumen.ambient.verifyPhoto`, `lumen.ambient.decodePhoto` for selected artwork.
 
 Trace sections are synchronous, lightweight when disabled, and contain only

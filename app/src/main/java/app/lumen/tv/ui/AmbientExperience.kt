@@ -4,7 +4,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import app.lumen.tv.data.AmbientGalleryFiles
-import app.lumen.tv.data.AmbientPreview
+import app.lumen.tv.data.AmbientManifestSnapshot
 import app.lumen.tv.domain.*
 
 private sealed interface AmbientScreen {
@@ -18,7 +18,11 @@ private sealed interface AmbientScreen {
     data class Exhibit(val category: AmbientCategory, val start: AmbientEntry = WallpaperChoice.Gradient) : AmbientScreen
 }
 
-private data class AmbientLibrarySnapshot(val revision: Int, val pack: List<AmbientEntry>)
+private data class AmbientLibrarySnapshot(
+    val revision: Int,
+    val pack: List<AmbientEntry>,
+    val manifest: AmbientManifestSnapshot?,
+)
 
 /** One local library scan on entry and after an exhibit returns; never scan
  * the pack during ordinary remote navigation. Scene entry is session-only. */
@@ -38,7 +42,9 @@ internal fun AmbientExperience(
     var scanRevision by remember { mutableIntStateOf(0) }
     var installed by remember(context) { mutableStateOf<AmbientLibrarySnapshot?>(null) }
     LaunchedEffect(context, scanRevision) {
-        installed = AmbientLibrarySnapshot(scanRevision, AmbientGalleryFiles.installed(context))
+        val revision = scanRevision
+        val current = AmbientGalleryFiles.scan(context, installed?.manifest)
+        installed = AmbientLibrarySnapshot(revision, current.entries, current.manifest)
     }
     var viewedCategory by remember(scene) { mutableStateOf<AmbientCategory?>(null) }
     var libraryFocus by remember(scene) { mutableStateOf<String?>(null) }
@@ -53,10 +59,9 @@ internal fun AmbientExperience(
     // entry and exhibit browsing never queue this thumbnail work.
     // Only publish previews verified for the current scan. A return refresh
     // must not start decoding old representatives before its new pack arrives.
-    // Hold at most the previous/current five representative images in this
-    // experience; unchanged digests can avoid re-decoding after revalidation.
+    // Retain only current-scan previews. The previous manifest's exact bytes
+    // can avoid metadata parsing; neither installed headers nor images are cached.
     val scanReady = installed?.revision == scanRevision
-    var previousPreviews by remember(context) { mutableStateOf<Map<AmbientEntry, AmbientPreview>>(emptyMap()) }
     var previews by remember(pack, scanRevision) { mutableStateOf<Map<AmbientEntry, ImageBitmap>>(emptyMap()) }
     val representatives = remember(pack) {
         val categoryFirst = AmbientCategory.values().filterNot { it == AmbientCategory.All }
@@ -71,13 +76,11 @@ internal fun AmbientExperience(
     LaunchedEffect(context, representatives, scanRevision, scanReady, exhibitOpen) {
         if (scene != null || exhibitOpen || !scanReady) return@LaunchedEffect
         val wanted = representatives.values.filterNotNull().distinct()
-        previousPreviews = previousPreviews.filterKeys { it in wanted }
         for (entry in wanted) {
             if (entry in previews) continue
-            val verified = AmbientGalleryFiles.representative(context, entry, previousPreviews[entry])
-            previousPreviews = if (verified != null && entry is AmbientCatalogEntry)
-                previousPreviews + (entry to verified) else previousPreviews - entry
-            if (verified != null) previews = previews + (entry to verified.image)
+            AmbientGalleryFiles.thumbnail(context, entry)?.let { image ->
+                previews = previews + (entry to image)
+            }
         }
     }
 

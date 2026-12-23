@@ -22,14 +22,16 @@ import kotlinx.coroutines.withContext
 
 internal data class AmbientPhoto(val choice: AmbientEntry, val image: ImageBitmap, val credit: String?)
 
-/** Retained only within the open library, never a full-photo cache. A custom
- * preview can be reused only after matching its complete manifest entry AND
- * re-verifying the exact source bytes. Legacy wallpaper previews are not
- * reused across scans because they lack manifest digests. */
+/** Only the freshly decoded representative, never a cross-refresh bitmap cache. */
 internal class AmbientPreview internal constructor(
     val entry: AmbientEntry,
     val image: ImageBitmap,
     val sourceIsThumbnail: Boolean,
+)
+
+internal data class AmbientGalleryScan(
+    val entries: List<AmbientEntry>,
+    val manifest: AmbientManifestSnapshot?,
 )
 
 /** Separate from the graded Home backdrop: present the original JPEG in a fitted frame. */
@@ -37,13 +39,17 @@ internal object AmbientGalleryFiles {
     // Keep all scrubbing and dialog re-entry requests serialized, even if a
     // native decode cannot cancel immediately. Do not retain a photo cache.
     private val decoder = Mutex()
-    suspend fun installed(context: Context): List<AmbientEntry> = withContext(Dispatchers.IO) {
-        val legacy = ambientTrace("lumen.ambient.legacyHeaders") {
-            WallpaperFiles.available(context).filterNot { it == WallpaperChoice.Gradient }
+    suspend fun installed(context: Context): List<AmbientEntry> = scan(context).entries
+
+    suspend fun scan(context: Context, previous: AmbientManifestSnapshot? = null): AmbientGalleryScan =
+        withContext(Dispatchers.IO) {
+            val root = try { context.getExternalFilesDir(null) } catch (_: SecurityException) { null }
+            val legacy = ambientTrace("lumen.ambient.legacyHeaders") {
+                WallpaperFiles.available(root).filterNot { it == WallpaperChoice.Gradient }
+            }
+            val custom = root?.let { AmbientCatalogFiles.scan(it, previous) } ?: AmbientCatalogScan()
+            AmbientGalleryScan(legacy + custom.entries, custom.manifest)
         }
-        val custom = context.getExternalFilesDir(null)?.let { AmbientCatalogFiles.installed(it) }.orEmpty()
-        legacy + custom
-    }
 
     suspend fun load(context: Context, choice: AmbientEntry): AmbientPhoto? =
         decoder.withLock {
@@ -69,35 +75,24 @@ internal object AmbientGalleryFiles {
             }
         }
 
-    /** Load only on demand (e.g. representative cards), never a full thumbnail
-     * cache. Re-read and validate both the original and any preview bytes,
-     * even when reusing a previously decoded bitmap. */
+    /** Load only on demand (representative cards). Re-read and validate the
+     * original and optional preview bytes on every new library scan. */
     suspend fun thumbnail(context: Context, entry: AmbientEntry): ImageBitmap? =
         representative(context, entry)?.image
 
-    suspend fun representative(
-        context: Context,
-        entry: AmbientEntry,
-        previous: AmbientPreview? = null,
-    ): AmbientPreview? = decoder.withLock {
+    suspend fun representative(context: Context, entry: AmbientEntry): AmbientPreview? = decoder.withLock {
         withContext(Dispatchers.IO) {
-            val same = previous?.takeIf { entry is AmbientCatalogEntry && it.entry == entry }
             val original = ambientTrace("lumen.ambient.verifyPreviewOriginal") { photoBytes(context, entry) }
                 ?: return@withContext null
-            if (same == null) {
-                // The previous verified bytes for a matching custom entry already
-                // passed this header check. Hash equality, not filesystem time or
-                // size alone, is the prerequisite for skipping it.
-                val validHeader = ambientTrace("lumen.ambient.previewOriginalHeader") {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    try {
-                        BitmapFactory.decodeByteArray(original, 0, original.size, bounds)
-                        bounds.outMimeType == "image/jpeg" &&
-                            AmbientCatalogFiles.validDimensions(bounds.outWidth, bounds.outHeight, false)
-                    } catch (_: RuntimeException) { false }
-                }
-                if (!validHeader) return@withContext null
+            val validHeader = ambientTrace("lumen.ambient.previewOriginalHeader") {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                try {
+                    BitmapFactory.decodeByteArray(original, 0, original.size, bounds)
+                    bounds.outMimeType == "image/jpeg" &&
+                        AmbientCatalogFiles.validDimensions(bounds.outWidth, bounds.outHeight, false)
+                } catch (_: RuntimeException) { false }
             }
+            if (!validHeader) return@withContext null
             val preview = ambientTrace("lumen.ambient.verifyThumbnail") {
                 when (entry) {
                     is AmbientCatalogEntry -> context.getExternalFilesDir(null)?.let {
@@ -109,21 +104,12 @@ internal object AmbientGalleryFiles {
                 }
             }
             if (preview != null) {
-                if (same?.sourceIsThumbnail == true) {
-                    currentCoroutineContext().ensureActive()
-                    return@withContext same
-                }
                 val thumbnail = ambientTrace("lumen.ambient.decodeThumbnail") {
                     decode(preview, preview = true, sourceIsPreview = true)
                 }
                 if (thumbnail != null) return@withContext publishPreview(entry, thumbnail, true)
             }
-            // Missing/bad thumbnail: fall back only to the verified original;
-            // never reuse the previous thumbnail's pixels after a replacement.
-            if (same != null && !same.sourceIsThumbnail) {
-                currentCoroutineContext().ensureActive()
-                return@withContext same
-            }
+            // Missing/bad thumbnail: fall back only to the verified original.
             val bitmap = ambientTrace("lumen.ambient.decodePreviewOriginal") {
                 decode(original, preview = true, sourceIsPreview = false)
             } ?: return@withContext null

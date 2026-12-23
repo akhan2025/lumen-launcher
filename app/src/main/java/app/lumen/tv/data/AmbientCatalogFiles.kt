@@ -14,24 +14,50 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import org.json.JSONException
 
+/** Only retained by an active gallery experience; never a process-wide
+ * cache. Bytes are immutable to callers and exact equality is required before
+ * reusing the parsed metadata. Discovery of photo files is a separate check. */
+internal class AmbientManifestSnapshot private constructor(
+    private val manifestBytes: ByteArray,
+    val entries: List<AmbientCatalogEntry>,
+) {
+    companion object {
+        fun fromBytes(bytes: ByteArray, previous: AmbientManifestSnapshot?): AmbientManifestSnapshot {
+            require(bytes.size in 1..AmbientCatalogMaxBytes)
+            return previous?.takeIf { it.manifestBytes.contentEquals(bytes) }
+                ?: AmbientManifestSnapshot(bytes.copyOf(), AmbientCatalogFiles.decode(bytes))
+        }
+    }
+}
+
+internal data class AmbientCatalogScan(
+    val entries: List<AmbientCatalogEntry> = emptyList(),
+    val manifest: AmbientManifestSnapshot? = null,
+)
+
 /** Private app-scoped manifest and JPEGs only. No arbitrary paths or URLs.
  * Discovery uses size and header checks; selected images must additionally
  * match their digest before any pixels or manifest attribution are presented. */
 internal object AmbientCatalogFiles {
-    fun installed(root: File): List<AmbientCatalogEntry> {
-        val base = try { root.canonicalFile } catch (_: IOException) { return emptyList() }
-            catch (_: SecurityException) { return emptyList() }
-        val entries = ambientTrace("lumen.ambient.manifest") {
-            val file = sourceFromBase(base, "ambient/catalog.json") ?: return emptyList()
-            val bytes = readBounded(file, AmbientCatalogMaxBytes) ?: return emptyList()
-            decode(bytes)
+    fun installed(root: File): List<AmbientCatalogEntry> = scan(root).entries
+
+    fun scan(root: File, previous: AmbientManifestSnapshot? = null): AmbientCatalogScan {
+        val base = try { root.canonicalFile } catch (_: IOException) { return AmbientCatalogScan() }
+            catch (_: SecurityException) { return AmbientCatalogScan() }
+        val manifest = ambientTrace("lumen.ambient.manifest") {
+            val file = sourceFromBase(base, "ambient/catalog.json") ?: return AmbientCatalogScan()
+            val bytes = readBounded(file, AmbientCatalogMaxBytes) ?: return AmbientCatalogScan()
+            AmbientManifestSnapshot.fromBytes(bytes, previous)
         }
-        return ambientTrace("lumen.ambient.headers") {
-            entries.filter { entry ->
+        // Never cache this result: even an unchanged manifest can lose files
+        // or have their content replaced. Every scan visits current headers.
+        val entries = ambientTrace("lumen.ambient.headers") {
+            manifest.entries.filter { entry ->
                 val photo = sourceFromBase(base, entry.filePath) ?: return@filter false
                 photo.length() == entry.byteSize.toLong() && jpegHeader(photo, entry.byteSize, false)
             }
         }
+        return AmbientCatalogScan(entries, manifest)
     }
 
     /** Use exactly the hashed bytes as the decoder source, rather than opening

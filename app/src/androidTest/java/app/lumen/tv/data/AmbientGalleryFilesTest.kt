@@ -98,7 +98,7 @@ class AmbientGalleryFilesTest {
         }
     }
 
-    @Test fun representativeReuseReverifiesBothSourcesAndCompleteMetadata() = runBlocking {
+    @Test fun representativeAlwaysReverifiesBothSourcesAndCompleteMetadata() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = requireNotNull(context.getExternalFilesDir(null))
         val folder = File(root, "ambient")
@@ -126,12 +126,12 @@ class AmbientGalleryFilesTest {
                 thumbnailBytes.size, hash(thumbnailBytes)))
             val first = requireNotNull(AmbientGalleryFiles.representative(context, entry))
             assertTrue(first.sourceIsThumbnail)
-            assertSame(first, AmbientGalleryFiles.representative(context, entry, first))
+            assertNotSame(first.image, requireNotNull(AmbientGalleryFiles.representative(context, entry)).image)
 
-            // A different manifest record, even with identical image bytes,
-            // must not silently reuse the old artwork identity or attribution.
+            // Updated metadata and original/preview replacement are checked
+            // again, without retaining previous decoded bitmap identities.
             val editedCredit = entry.copy(credit = "New caption")
-            val updated = requireNotNull(AmbientGalleryFiles.representative(context, editedCredit, first))
+            val updated = requireNotNull(AmbientGalleryFiles.representative(context, editedCredit))
             assertNotSame(first, updated)
             assertEquals(editedCredit, updated.entry)
 
@@ -146,25 +146,115 @@ class AmbientGalleryFilesTest {
             }
 
             corruptSameSize(photo, originalBytes)
-            assertNull(AmbientGalleryFiles.representative(context, entry, first))
+            assertNull(AmbientGalleryFiles.representative(context, entry))
             assertNull(AmbientGalleryFiles.load(context, entry))
             photo.writeBytes(originalBytes)
             // Neither actual pixels nor an old preview should survive a
             // thumbnail replacement whose bytes no longer match its digest.
             corruptSameSize(thumbnail, thumbnailBytes)
-            val fallback = requireNotNull(AmbientGalleryFiles.representative(context, entry, first))
+            val fallback = requireNotNull(AmbientGalleryFiles.representative(context, entry))
             assertFalse(fallback.sourceIsThumbnail)
             assertNotSame(first, fallback)
             assertEquals(320, fallback.image.width)
-            assertSame(fallback, AmbientGalleryFiles.representative(context, entry, fallback))
+            assertNotSame(fallback.image, requireNotNull(AmbientGalleryFiles.representative(context, entry)).image)
             thumbnail.writeBytes(thumbnailBytes)
-            val recovered = requireNotNull(AmbientGalleryFiles.representative(context, entry, fallback))
+            val recovered = requireNotNull(AmbientGalleryFiles.representative(context, entry))
             assertTrue(recovered.sourceIsThumbnail)
             assertNotSame(fallback, recovered)
             photo.delete()
-            assertNull(AmbientGalleryFiles.representative(context, entry, recovered))
+            assertNull(AmbientGalleryFiles.representative(context, entry))
         } finally {
             folder.deleteRecursively()
+        }
+    }
+
+    @Test fun manifestSnapshotRequiresExactBytesAndAlwaysRechecksPhotoHeaders() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = requireNotNull(context.getExternalFilesDir(null))
+        val folder = File(root, "ambient")
+        assumeTrue(!folder.exists())
+        check(folder.mkdir())
+        try {
+            val photo = File(folder, "snapshot.jpg")
+            val manifestFile = File(folder, "catalog.json")
+            val bitmap = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+            try {
+                photo.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            } finally { bitmap.recycle() }
+            val original = photo.readBytes()
+            val hash = MessageDigest.getInstance("SHA-256").digest(original)
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val item = JSONObject().put("id", "snapshot").put("title", "Synthetic snapshot")
+                .put("category", "landscapes").put("credit", "First caption")
+                .put("bytes", original.size).put("sha256", hash)
+            fun publish() = manifestFile.writeText(JSONObject().put("version", 1)
+                .put("entries", JSONArray(listOf(item))).toString())
+            publish()
+            val first = AmbientGalleryFiles.scan(context)
+            val oldManifest = requireNotNull(first.manifest)
+            val entry = first.entries.filterIsInstance<AmbientCatalogEntry>().single()
+            val same = AmbientGalleryFiles.scan(context, oldManifest)
+            assertSame(oldManifest, same.manifest)
+            assertEquals(entry, same.entries.filterIsInstance<AmbientCatalogEntry>().single())
+
+            photo.delete()
+            val removed = AmbientGalleryFiles.scan(context, oldManifest)
+            assertSame(oldManifest, removed.manifest)
+            assertTrue(removed.entries.none { it is AmbientCatalogEntry })
+
+            photo.writeBytes(original.copyOf().apply {
+                this[0] = 0  // wrong header but exact file length
+            })
+            assertTrue(AmbientGalleryFiles.scan(context, oldManifest).entries.none { it is AmbientCatalogEntry })
+            photo.writeBytes(original.copyOf().apply {
+                this[lastIndex - 2] = (this[lastIndex - 2].toInt() xor 1).toByte()
+            })
+            // A valid header is discovery only. Same-size changed content
+            // must never acquire the previous metadata on decode/thumbnail.
+            assertNull(AmbientGalleryFiles.load(context, entry))
+            assertNull(AmbientGalleryFiles.thumbnail(context, entry))
+            photo.writeBytes(original)
+
+            val originalManifestBytes = manifestFile.length()
+            val modified = manifestFile.lastModified()
+            item.put("credit", "Other caption")  // same encoded length
+            publish()
+            manifestFile.setLastModified(modified)
+            assertEquals(originalManifestBytes, manifestFile.length())
+            val changed = AmbientGalleryFiles.scan(context, oldManifest)
+            assertNotSame(oldManifest, changed.manifest)
+            val updated = changed.entries.filterIsInstance<AmbientCatalogEntry>().single()
+            assertEquals("Other caption", updated.credit)
+            assertEquals("Other caption", requireNotNull(AmbientGalleryFiles.load(context, updated)).credit)
+
+            manifestFile.delete()
+            val absent = AmbientGalleryFiles.scan(context, changed.manifest)
+            assertNull(absent.manifest)
+            assertTrue(absent.entries.none { it is AmbientCatalogEntry })
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun legacyDiscoveryHandlesMissingDirectoryAndChecksCurrentJpegHeaders() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File.createTempFile("legacy-scan", ".fixture", context.cacheDir)
+        check(root.delete() && root.mkdir())
+        try {
+            assertEquals(listOf(WallpaperChoice.Gradient), WallpaperFiles.available(root))
+            val file = File(root, requireNotNull(WallpaperChoice.Alpine.filePath))
+            check(requireNotNull(file.parentFile).mkdir())
+            file.writeText("not a JPEG")
+            assertEquals(listOf(WallpaperChoice.Gradient), WallpaperFiles.available(root))
+            val bitmap = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
+            try {
+                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            } finally { bitmap.recycle() }
+            assertEquals(listOf(WallpaperChoice.Gradient, WallpaperChoice.Alpine), WallpaperFiles.available(root))
+            file.delete()
+            assertEquals(listOf(WallpaperChoice.Gradient), WallpaperFiles.available(root))
+        } finally {
+            root.deleteRecursively()
         }
     }
 
