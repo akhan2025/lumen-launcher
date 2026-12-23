@@ -1,6 +1,6 @@
 # Lumen's app-owned ART Baseline Profile (issue #40)
 
-**Design / evidence gate only — no generated profile or performance claim yet.**
+**Isolated generator experiment + evidence gate — no validated generated profile or performance claim yet.**
 The release build already contains dependency profiles from AndroidX. Merely
 finding `assets/dexopt/baseline.prof` in an APK does not prove Lumen's critical
 paths are covered. Our existing comparative benchmark force-compiles both APKs
@@ -19,14 +19,15 @@ measure this change.
   separate from any physical-TV root or firmware work.
 - Keep the generator in an archived scratch tree, not the normal app module or
   release build. Existing `scripts/benchmark/prepare.py` adds a synthetic
-  BenchmarkActivity and deterministic app tiles in that tree only. Add a
-  separate archive-preparation script to wire a `com.android.test` producer
+  BenchmarkActivity and deterministic app tiles in that tree only. The
+  archive-preparation script wires a `com.android.test` producer
   module and the `androidx.baselineprofile` plugin into the scratch Gradle
   build, pin both producer and library to 1.3.4, and set
   `targetProjectPath = ":app"`. Consumer plugin settings:
   `mergeIntoMain = true`, `saveInSrc = true`,
-  `automaticGenerationDuringBuild = false`, connected devices explicitly
-  enabled in producer. Use a separate workflow_dispatch run and verify the
+  `automaticGenerationDuringBuild = false`, a package filter
+  `include("app.lumen.tv.**")` on the scratch consumer, connected devices explicitly
+  enabled in producer. Use the separate generation workflow and verify the
   profile-generation variants built by the plugin are nondebuggable,
   unminified, and signed only with a disposable test key.
 - The named emulator/serial, independent ADB server and qemu guard must pass
@@ -69,6 +70,56 @@ startup rules as well; initially do not add a separate Startup Profile so
 DEX layout isn't a second change. Source/generator SHA, exact dependency
 versions, emulator API/ABI, fixture hash, rule counts and build hashes are
 recorded alongside generated text. Keep the rest of the runner logs private.
+
+## First generator increment
+
+The dedicated [Android TV profile generation workflow](../.github/workflows/android-tv-profile-generate.yml)
+prepares an exact Git archive with `scripts/profile/prepare_profile.py`,
+reusing the established synthetic Home fixture and focus probe. It patches
+only that scratch project to add the producer, scratch debug signer, plugin
+and explicit LAUNCHER category for Macrobenchmark. It does not change the
+normal app build or HOME handler. The workflow supports manual dispatch and
+same-repository PR changes explicitly scoped to the producer files (not
+ordinary app changes); its permission is read-only. The emulator is bound
+to a separate local ADB server port (5039, using the local socket spec
+`tcp:5039` rather than a numeric loopback hostname). The workflow verifies
+the endpoint before server startup and a successful empty device
+enumeration before AVD boot, then checks exclusive serial, AVD name,
+boot, TV feature, ABI and API before generation, with an independent
+instrumentation guard. No device logs, APKs, private media or keys are
+uploaded. Only the filtered, coverage-checked human-readable source
+candidate and its revision/fixture/profile hashes are retained.
+
+The first journey explicitly opens MainActivity, then the synthetic Gallery
+Home, verifies left/right and up/down travel, catalogue entry and return,
+and ambient collection entry, two photo transitions and focus restoration.
+It does not launch an actual app or change system preferences. The generator
+uses shell-identity, single allowed D-pad/back key events (the CI preflight
+route) and verifies that Lumen is foreground before dispatch. A profile-only active-window/disposal probe lives in the disposable fixture,
+with distinct identities for duplicate tile labels and a monotonic
+post-input freshness gate. This handles obscured Home focus retained by
+Compose while a platform Dialog owns the window, including BACK restoration,
+without accepting a stale gain. Every required focus label and displayed
+artwork is checked; failures stop profile collection. Cinema and Essential,
+actual compiled-profile acceptance and paired timing remain subsequent work.
+
+Host checks exercise the archive anchors against the actual source,
+verify the original checkout remains unchanged, simulate rejecting unexpected
+ADB targets, and test app-only profile filtering plus strict journey
+coverage. They do not establish a working Gradle producer or prove ART
+generated any methods: the dedicated emulator job is the first integration
+test. If the actual producer task, focus/semantics route or strict stability
+gate fails, inspect that scoped experiment before accepting a profile.
+`scripts/profile/export_profile.py` deliberately rejects stale, missing,
+empty or non-regular output and reports the raw byte count. It separately
+bounds raw human-readable input to 16 MiB, filters dependency, BenchmarkActivity
+and probe rules, validates all three journey families, and retains the
+1,500,000-byte limit on the filtered app-owned candidate. This avoids applying
+the candidate limit to a dependency-heavy intermediate; the compiled-profile
+acceptance gate is unchanged. Evidence includes raw and filtered byte counts,
+rule counts and the SHA-256 of the exact exported bytes, with the explicit
+status *not packaged, installed or performance-validated*. Never commit the
+candidate artifact automatically.
 
 ## Actual packaged-profile acceptance
 
