@@ -21,7 +21,7 @@ private const val PACKAGE = "app.lumen.tv"
 private const val TIMEOUT = 15_000L
 private enum class RemoteKey { DPAD_RIGHT, DPAD_LEFT, DPAD_DOWN, DPAD_UP, DPAD_CENTER, BACK }
 private val probe = Regex(
-    """^I/LumenBenchmarkFocus\s*\(\s*\d+\): focused=(true|false) label=(.+)$""",
+    """^I/LumenProfileFocus\s*\(\s*\d+\): active=(true|false) tile=(\d+) at=(\d+) label=(.+)$""",
     RegexOption.MULTILINE,
 )
 
@@ -44,8 +44,8 @@ class ProfileJourneys {
             check(device.wait(Until.hasObject(By.pkg(PACKAGE).depth(0)), TIMEOUT) == true) {
                 "MainActivity did not reach its own foreground window"
             }
-            launch("BenchmarkActivity", fixture = true)
-            requireFocus("Bench App 01")
+            val fixtureLaunchedAt = launch("BenchmarkActivity", fixture = true)
+            requireFocus("Bench App 01", fixtureLaunchedAt)
             move(RemoteKey.DPAD_RIGHT, "Bench App 02")
             move(RemoteKey.DPAD_LEFT, "Bench App 01")
 
@@ -80,19 +80,21 @@ class ProfileJourneys {
         }
     }
 
-    private fun MacrobenchmarkScope.launch(name: String, fixture: Boolean = false) {
+    private fun MacrobenchmarkScope.launch(name: String, fixture: Boolean = false): Long {
         // Explicit component; never send HOME or choose a default launcher.
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .setComponent(ComponentName(PACKAGE, "$PACKAGE.$name"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         if (fixture) intent.putExtra("preset", "gallery").putExtra("focus_preflight", true)
+        val startedAt = SystemClock.elapsedRealtimeNanos()
         startActivityAndWait(intent)
+        return startedAt
     }
 
     private fun app(index: Int) = "Bench App " + index.toString().padStart(2, '0')
 
-    private fun MacrobenchmarkScope.remote(key: RemoteKey) {
+    private fun MacrobenchmarkScope.remote(key: RemoteKey): Long {
         // Use the shell-identity input route used by the CI remote preflight.
         // UiDevice's Boolean injection result failed on the TV AVD even after
         // the app was foregrounded. Do not retry an event or infer success
@@ -100,38 +102,45 @@ class ProfileJourneys {
         check(device.wait(Until.hasObject(By.pkg(PACKAGE).depth(0)), TIMEOUT) == true) {
             "Lumen not foreground before ${key.name}"
         }
+        val sentAt = SystemClock.elapsedRealtimeNanos()
         device.executeShellCommand("input keyevent KEYCODE_${key.name}")
+        return sentAt
     }
 
     private fun MacrobenchmarkScope.move(key: RemoteKey, target: String) {
-        remote(key)
-        requireFocus(target, key.name)
+        val sentAt = remote(key)
+        requireFocus(target, sentAt, key.name)
     }
 
-    private fun MacrobenchmarkScope.requireFocus(target: String, action: String = "initial launch") {
-        // The disposable benchmark source already has a gain/loss probe.
-        // UIAutomator often omits the label of the actual Compose focus node.
-        // Match the current process and latest active gain, never a stale gain
-        // or a tile merely present in the accessibility hierarchy.
+    private fun MacrobenchmarkScope.requireFocus(target: String, notBefore: Long, action: String = "initial launch") {
+        // Only a single active-window, focused tile may satisfy a target.
+        // Focus can be retained in the obscured Compose tree, while a dialog
+        // owns the actual window. Unique tile IDs handle duplicate labels
+        // across those trees, and disposal clears the departing tile.
         val deadline = SystemClock.elapsedRealtime() + TIMEOUT
+        var observed = "no active focus"
         do {
             val pid = device.executeShellCommand("pidof $PACKAGE").trim()
             if (pid.matches(Regex("[0-9]+"))) {
                 val log = device.executeShellCommand(
-                    "logcat --pid $pid -d -v brief -s LumenBenchmarkFocus:I '*:S'"
+                    "logcat --pid $pid -d -v brief -s LumenProfileFocus:I '*:S'"
                 )
-                val active = mutableSetOf<String>()
-                var latestGain: String? = null
+                val active = mutableMapOf<String, Pair<String, Long>>()
                 probe.findAll(log).forEach { match ->
-                    val (focused, label) = match.destructured
-                    if (focused == "true") { active.add(label); latestGain = label }
-                    else active.remove(label)
+                    val (focused, tile, at, label) = match.destructured
+                    if (focused == "true") active[tile] = label to at.toLong()
+                    else active.remove(tile)
                 }
-                if (latestGain == target && active.contains(target)) return
+                val current = active.values.singleOrNull()
+                observed = active.values.joinToString { (label, at) ->
+                    "$label (fresh=${at >= notBefore})"
+                }.ifEmpty { "no active focus" }
+                if (current != null && current.first == target && current.second >= notBefore &&
+                    device.hasObject(By.pkg(PACKAGE).depth(0))) return
             }
             SystemClock.sleep(100)
         } while (SystemClock.elapsedRealtime() < deadline)
-        error("Synthetic focus after $action did not reach $target")
+        error("Synthetic focus after $action did not reach $target; observed $observed")
     }
 
     private fun MacrobenchmarkScope.requirePhoto(title: String, key: RemoteKey) {

@@ -12,6 +12,28 @@ VERSION = "1.3.4"
 MODULE = "baseline-profile"
 HERE = Path(__file__).resolve().parent
 
+# Window-aware focus is needed for the profile journey, unlike the ordinary
+# single-window benchmark preflight. Keep helper classes in BenchmarkActivityKt
+# so the existing app-profile filter excludes all probe-owned methods.
+PROFILE_FOCUS_HELPER = r"""
+private val profileFixtureTileIds = java.util.concurrent.atomic.AtomicLong()
+
+@androidx.compose.runtime.Composable
+internal fun profileFixtureFocus(label: String, focused: Boolean) {
+    if (benchmarkFocusProbe == null) return
+    val tile = androidx.compose.runtime.remember { profileFixtureTileIds.incrementAndGet() }
+    val active = focused && androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    androidx.compose.runtime.DisposableEffect(active, label) {
+        fun emit(value: Boolean) {
+            android.util.Log.i("LumenProfileFocus",
+                "active=$value tile=$tile at=${android.os.SystemClock.elapsedRealtimeNanos()} label=$label")
+        }
+        if (active) emit(true)
+        onDispose { if (active) emit(false) }
+    }
+}
+"""
+
 def replace_once(source: str, old: str, new: str) -> str:
     if source.count(old) != 1:
         raise ValueError(f"Expected exactly one source anchor: {old!r}")
@@ -63,6 +85,17 @@ baselineProfile {
 
     # Existing benchmark fixture and its focus probe, restricted to this archive.
     subprocess.run([sys.executable, str(benchmark_prepare.resolve()), str(root), "--candidate"], check=True)
+    # Compose focus can survive when a platform dialog takes the window.
+    # A window-aware gain/loss/disposal probe therefore verifies actual active
+    # focus after BACK, rather than waiting forever for another focus callback.
+    tile = root / "app/src/main/java/app/lumen/tv/ui/FocusTile.kt"
+    source = replace_once(tile.read_text(),
+        "                    app.lumen.tv.benchmarkFocusProbe?.invoke(label, it.isFocused)\n", "")
+    source = replace_once(source, "    var focused by remember { mutableStateOf(false) }\n",
+        "    var focused by remember { mutableStateOf(false) }\n"
+        "    app.lumen.tv.profileFixtureFocus(label, focused)\n")
+    tile.write_text(source)
+    fixture.write_text(fixture.read_text() + PROFILE_FOCUS_HELPER)
     before = manifest.read_text()
     # Macrobenchmark launch intents use CATEGORY_LAUNCHER on Android 13+.
     # The original TV launch category and HOME filter remain untouched.

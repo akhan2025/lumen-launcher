@@ -50,6 +50,16 @@ class GeneratorTest(unittest.TestCase):
                              "android.intent.category.LAUNCHER", "BenchmarkActivity"):
                 self.assertIn(expected, manifest)
             self.assertIn("class ProfileJourneys", (root / "baseline-profile/src/main/java/app/lumen/tv/profileproducer/ProfileJourneys.kt").read_text())
+            # The profile-only window-aware probe lives in the fixture helper,
+            # not normal app output or the reusable timing producer.
+            tile = (root / "app/src/main/java/app/lumen/tv/ui/FocusTile.kt").read_text()
+            fixture = (root / "app/src/main/java/app/lumen/tv/BenchmarkActivity.kt").read_text()
+            self.assertIn("app.lumen.tv.profileFixtureFocus(label, focused)", tile)
+            self.assertNotIn("benchmarkFocusProbe?.invoke", tile)
+            self.assertIn("LocalWindowInfo.current.isWindowFocused", fixture)
+            self.assertIn("DisposableEffect(active, label)", fixture)
+            self.assertIn("if (active) emit(false)", fixture)
+            self.assertIn("elapsedRealtimeNanos()", fixture)
             self.assertEqual(SHA, json.loads((root / "lumen-profile-source.json").read_text())["source_sha"])
             self.assertEqual(originals, {rel: (REPO / rel).read_bytes() for rel in FIXTURE_FILES})
             with self.assertRaises(ValueError):
@@ -60,7 +70,12 @@ class GeneratorTest(unittest.TestCase):
         self.assertIn("enum class RemoteKey { DPAD_RIGHT, DPAD_LEFT, DPAD_DOWN, DPAD_UP, DPAD_CENTER, BACK }", journey)
         self.assertIn('device.executeShellCommand("input keyevent KEYCODE_${key.name}")', journey)
         self.assertNotIn("device.press", journey)
-        self.assertIn("remote(key)\n        requireFocus(target, key.name)", journey)
+        self.assertIn("val sentAt = remote(key)\n        requireFocus(target, sentAt, key.name)", journey)
+        self.assertIn("active.values.singleOrNull()", journey)
+        self.assertIn("current.second >= notBefore", journey)
+        self.assertIn("LumenProfileFocus:I", journey)
+        self.assertIn('move(RemoteKey.BACK, "All apps")', journey)
+        self.assertIn('move(RemoteKey.BACK, "Landscapes")', journey)
         for key, photo in (("DPAD_CENTER", "Matterhorn at twilight"),
                            ("DPAD_LEFT", "Cape Blanco"), ("DPAD_RIGHT", "Matterhorn at twilight")):
             self.assertIn(f'remote(RemoteKey.{key})\n            requirePhoto("{photo}", RemoteKey.{key})', journey)
@@ -80,7 +95,9 @@ class GeneratorTest(unittest.TestCase):
 
     def test_export_filters_dependencies_fixture_and_checks_coverage(self):
         raw = COMPLETE + "\nHLandroidx/compose/ui/Foo;->m()V\nHLapp/lumen/tv/BenchmarkActivity;->seed()V\n"
+        raw += "HLapp/lumen/tv/BenchmarkActivityKt;->profileFixtureFocus()V\n"
         result = app_profile(raw)
+        self.assertNotIn("profileFixtureFocus", result)
         self.assertNotIn("androidx", result)
         self.assertNotIn("BenchmarkActivity", result)
         self.assertEqual(3, len(result.splitlines()))

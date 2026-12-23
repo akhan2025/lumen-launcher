@@ -94,10 +94,13 @@ Home, verifies left/right and up/down travel, catalogue entry and return,
 and ambient collection entry, two photo transitions and focus restoration.
 It does not launch an actual app or change system preferences. The generator
 uses shell-identity, single allowed D-pad/back key events (the CI preflight
-route) and verifies that Lumen is foreground before dispatch. Every
-required focus label and displayed artwork is checked; failures stop
-profile collection. Cinema and Essential, actual compiled-profile
-acceptance and paired timing remain subsequent work.
+route) and verifies that Lumen is foreground before dispatch. A profile-only active-window/disposal probe lives in the disposable fixture,
+with distinct identities for duplicate tile labels and a monotonic
+post-input freshness gate. This handles obscured Home focus retained by
+Compose while a platform Dialog owns the window, including BACK restoration,
+without accepting a stale gain. Every required focus label and displayed
+artwork is checked; failures stop profile collection. Cinema and Essential,
+actual compiled-profile acceptance and paired timing remain subsequent work.
 
 Host checks exercise the archive anchors against the actual source,
 verify the original checkout remains unchanged, simulate rejecting unexpected
