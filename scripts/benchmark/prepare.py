@@ -23,9 +23,12 @@ source = source.replace("// DEVICE_SETTINGS_ACTION",
 source = source.replace("// COLLECTION_ACTIONS",
     "override fun moveFavorite(id: String, direction: ReorderDirection) = Unit\n        override fun editCollection(change: CollectionEdit) = Unit"
     if "fun editCollection(" in home_actions.read_text() else "")
-source = source.replace("// AMBIENT_ACTIONS",
-    "override fun editAmbient(change: AmbientPreferenceEdit) = Unit"
-    if "fun editAmbient(" in home_actions.read_text() else "")
+ambient_actions = []
+if "fun editAmbient(" in home_actions.read_text():
+    ambient_actions.append("override fun editAmbient(change: AmbientPreferenceEdit) = Unit")
+if "fun editAmbientExhibition(" in home_actions.read_text():
+    ambient_actions.append("override fun editAmbientExhibition(change: AmbientExhibitionEdit, installed: List<AmbientEntry>) = Unit")
+source = source.replace("// AMBIENT_ACTIONS", "\n        ".join(ambient_actions))
 # The first-draw hook belongs only to revisions which actually expose it.
 # Keep the fixture compatible with the original legacy and approved baseline.
 wallpaper = root / "app/src/main/java/app/lumen/tv/ui/WallpaperBackground.kt"

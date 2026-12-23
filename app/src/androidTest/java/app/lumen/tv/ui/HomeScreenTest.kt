@@ -84,6 +84,10 @@ class HomeScreenTest {
             val old = state.value
             state.value = old.copy(prefs = old.prefs.withAmbientEdit(change))
         }
+        override fun editAmbientExhibition(change: AmbientExhibitionEdit, installed: List<AmbientEntry>) {
+            val old = state.value
+            state.value = old.copy(prefs = old.prefs.withAmbientExhibitionEdit(change, installed))
+        }
         override fun setWallpaper(choice: WallpaperChoice) {
             calls += "wallpaper:" + choice.id
             val prefs = state.value.prefs
@@ -1440,6 +1444,86 @@ class HomeScreenTest {
                 assertEquals(WallpaperChoice.Gradient, state.value.prefs.wallpaper)
                 assertEquals(AmbientPreferences(AmbientCategory.FineArt, AmbientOrder.Shuffle,
                     AmbientInterval.ThirtySeconds), state.value.prefs.ambient)
+                assertEquals(emptyList<String>(), calls)
+            }
+        } finally {
+            created.forEach { it.delete() }
+        }
+    }
+
+    @Test fun personalExhibitionPlaysSavedSequenceAndRestoresAllInvokingFocus() {
+        val root = requireNotNull(ui.activity.getExternalFilesDir(null))
+        org.junit.Assume.assumeTrue(WallpaperChoice.values().mapNotNull { it.filePath }
+            .none { File(root, it).exists() })
+        org.junit.Assume.assumeTrue(!File(root, "ambient/catalog.json").exists())
+        val fixtureChoices = listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast)
+        val created = mutableListOf<File>()
+        try {
+            fixtureChoices.forEachIndexed { index, choice ->
+                val file = File(root, requireNotNull(choice.filePath))
+                requireNotNull(file.parentFile).mkdirs()
+                check(file.createNewFile())
+                created += file
+                val bitmap = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+                try {
+                    bitmap.eraseColor(if (index == 0) 0xff204b65.toInt() else 0xffad7855.toInt())
+                    file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it)) }
+                } finally { bitmap.recycle() }
+            }
+            val original = state.value.prefs
+            val salon = AmbientExhibition("evening-salon", "Evening salon",
+                listOf(WallpaperChoice.Coast.id, WallpaperChoice.Alpine.id, "local:missing-fixture"))
+            state.value = state.value.copy(prefs = original.copy(
+                ambient = original.ambient.copy(exhibitions = listOf(salon))))
+            start()
+            ui.waitUntil(5_000) {
+                ui.onAllNodes(hasContentDescription("Scene: Matterhorn at twilight")).fetchSemanticsNodes().isNotEmpty()
+            }
+            key(Key.DirectionDown)
+            tile("The Voyage").assertIsFocused()
+            key(Key.DirectionDown)
+            tile("Scene: Matterhorn at twilight").assertIsFocused()
+            key(Key.DirectionDown)
+            tile("Game console").assertIsFocused()
+            key(Key.DirectionRight)
+            tile("Wallpapers").assertIsFocused()
+            key(Key.DirectionRight)
+            tile("Ambient gallery").assertIsFocused()
+            key(Key.DirectionCenter)
+            awaitDialogFocus("All")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+            awaitDialogFocus("My exhibitions")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Evening salon")
+            ui.onNodeWithText("2 of 3 available").assertIsDisplayed()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Play exhibition")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            fun awaitArtwork(title: String) {
+                ui.waitUntil(5_000) {
+                    ui.onAllNodes(hasTestTag("ambient-artwork") and hasContentDescription(title))
+                        .fetchSemanticsNodes().isNotEmpty() &&
+                        ui.onAllNodes(hasTestTag("ambient-surface") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            awaitArtwork(WallpaperChoice.Coast.label)
+            ui.onNodeWithText("Evening salon").assertIsDisplayed()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+            awaitArtwork(WallpaperChoice.Alpine.label)
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+            awaitArtwork(WallpaperChoice.Coast.label)
+            back()
+            awaitDialogFocus("Play exhibition")
+            back()
+            awaitDialogFocus("Evening salon")
+            back()
+            awaitDialogFocus("My exhibitions")
+            back()
+            awaitHomeFocus("Ambient gallery")
+            ui.runOnIdle {
+                assertEquals(original.wallpaper, state.value.prefs.wallpaper)
+                assertEquals(original.ambient.category, state.value.prefs.ambient.category)
+                assertEquals(listOf(salon), state.value.prefs.ambient.exhibitions)
                 assertEquals(emptyList<String>(), calls)
             }
         } finally {

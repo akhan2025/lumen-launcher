@@ -71,6 +71,13 @@ enum class AmbientCaption(val id: String, val label: String) {
     }
 }
 
+/** Derived during preference decoding; never written as a second source of
+ * truth. Non-Ready means preserve the raw document and disable edits until a
+ * deliberate recovery path can be offered. */
+enum class AmbientExhibitionStorageStatus {
+    Ready, Malformed, Oversized, UnsupportedVersion,
+}
+
 /** Independent of the Home wallpaper selection, revision and idle rotation. */
 data class AmbientPreferences(
     val category: AmbientCategory = AmbientCategory.All,
@@ -78,6 +85,8 @@ data class AmbientPreferences(
     val interval: AmbientInterval = AmbientInterval.OneMinute,
     val framing: AmbientFraming = AmbientFraming.Fit,
     val caption: AmbientCaption = AmbientCaption.Discreet,
+    val exhibitions: List<AmbientExhibition> = emptyList(),
+    val exhibitionStorageStatus: AmbientExhibitionStorageStatus = AmbientExhibitionStorageStatus.Ready,
 ) {
     companion object {
         fun fromIds(category: String?, order: String?, interval: String?, framing: String? = null, caption: String? = null) =
@@ -102,3 +111,16 @@ fun LaunchPreferences.withAmbientEdit(edit: AmbientPreferenceEdit): LaunchPrefer
     is AmbientPreferenceEdit.Framing -> ambient.copy(framing = edit.value)
     is AmbientPreferenceEdit.Caption -> ambient.copy(caption = edit.value)
 })
+
+
+/** Apply only the exhibition field to the latest preferences and explicit
+ * installed-artwork snapshot. Lost pack members are never pruned on read. */
+fun LaunchPreferences.withAmbientExhibitionEdit(
+    edit: AmbientExhibitionEdit,
+    installed: List<AmbientEntry>,
+): LaunchPreferences {
+    check(ambient.exhibitionStorageStatus == AmbientExhibitionStorageStatus.Ready)
+    return copy(ambient = ambient.copy(
+        exhibitions = editAmbientExhibitions(ambient.exhibitions, edit, installed),
+    ))
+}

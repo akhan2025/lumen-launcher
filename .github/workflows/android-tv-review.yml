@@ -117,6 +117,7 @@ jobs:
           run_native_stage ambient-720p -e class 'app.lumen.tv.ui.HomeScreenTest#ambientGalleryFromQuickAccessAndScenesRestoresFocusWithoutChangingWallpaper'
           adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-720p || true
           python3 scripts/tests/verify_ambient_review.py native-review/screens-720p 1280 720 || failed=1
+          run_native_stage exhibitions-720p -e class 'app.lumen.tv.ui.HomeScreenTest#personalExhibitionPlaysSavedSequenceAndRestoresAllInvokingFocus,app.lumen.tv.ui.PersonalExhibitionsPanelTest'
           test "$failed" -eq 0
       - name: Upload native review evidence
         if: always()

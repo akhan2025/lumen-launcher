@@ -56,6 +56,7 @@ internal fun AmbientGalleryPanel(
     framing: AmbientFraming,
     caption: AmbientCaption,
     exitLabel: String,
+    exhibitionTitle: String? = null,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -187,9 +188,11 @@ internal fun AmbientGalleryPanel(
                             fontFamily = FontFamily.Serif, fontSize = 32.sp)
                         if (empty) {
                             Spacer(Modifier.height(8.dp))
-                            Text(if (category == AmbientCategory.All)
-                                "Install a local wallpaper pack to display your photographs and art."
-                                else "No local photos in ${category.label}. Choose another collection or install a pack.",
+                            Text(when {
+                                exhibitionTitle != null -> "No available artwork in this exhibition. Edit its selection or reinstall the missing photos."
+                                category == AmbientCategory.All -> "Install a local wallpaper pack to display your photographs and art."
+                                else -> "No local photos in ${category.label}. Choose another collection or install a pack."
+                            },
                                 color = Muted, fontSize = 16.sp)
                             Spacer(Modifier.height(10.dp))
                             Text(exitLabel, color = Color.White, fontSize = 16.sp)
@@ -202,7 +205,7 @@ internal fun AmbientGalleryPanel(
                 val photoCount = session.photos.size
                 val frameIndex = session.photos.indexOf(frame.choice) + 1
                 AmbientExhibitChrome(
-                    frame = frame, category = category, caption = caption, framing = framing,
+                    frame = frame, collectionLabel = exhibitionTitle ?: category.label, caption = caption, framing = framing,
                     progress = if (photoCount == 1) "1 photo"
                         else if (order == AmbientOrder.Ordered) "$frameIndex / $photoCount" else "$photoCount photos",
                     status = if (playing) "Playing" else "Paused",
@@ -220,7 +223,7 @@ internal fun AmbientGalleryPanel(
 @Composable
 private fun AmbientExhibitChrome(
     frame: AmbientPhoto,
-    category: AmbientCategory,
+    collectionLabel: String,
     caption: AmbientCaption,
     framing: AmbientFraming,
     progress: String,
@@ -244,7 +247,7 @@ private fun AmbientExhibitChrome(
                 Box(Modifier.fillMaxWidth().height(1.dp).background(gold))
                 Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 12.dp else 20.dp,
                     vertical = if (compact) 9.dp else 14.dp)) {
-                    Text(category.label, color = gold, fontSize = if (compact) 11.sp else 13.sp,
+                    Text(collectionLabel, color = gold, fontSize = if (compact) 11.sp else 13.sp,
                         lineHeight = if (compact) 13.sp else 16.sp, letterSpacing = 1.1.sp,
                         fontWeight = FontWeight.Medium, maxLines = 1)
                     Spacer(Modifier.height(4.dp))

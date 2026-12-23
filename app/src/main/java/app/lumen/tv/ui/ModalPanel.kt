@@ -46,6 +46,8 @@ internal fun ModalPanel(
     options: List<PanelOption>,
     close: () -> Unit,
     detailMaxLines: Int? = null,
+    initialFocusKey: String? = null,
+    onFocusChanged: (String) -> Unit = {},
 ) {
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -62,9 +64,15 @@ internal fun ModalPanel(
                 val keys = visibleOptions.map { it.key }
                 val selectedIndex = visibleOptions.indexOfFirst { it.selected }
                 val requesters = visibleOptions.map { option -> key(option.key) { remember { FocusRequester() } } }
-                val list = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex.coerceAtLeast(0))
+                val initialIndex = panelFocusIndex(keys, selectedIndex, initialFocusKey)
+                val list = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex.coerceAtLeast(0))
                 var observedKey by remember { mutableStateOf<String?>(null) }
-                var rememberedKey by remember { mutableStateOf<String?>(null) }
+                var rememberedKey by remember { mutableStateOf(initialFocusKey?.takeIf { it in keys }) }
+                val currentFocusChanged by rememberUpdatedState(onFocusChanged)
+                fun rememberFocus(key: String) {
+                    rememberedKey = key
+                    currentFocusChanged(key)
+                }
                 var initialFocusComplete by remember { mutableStateOf(false) }
                 var navigationEpoch by remember { mutableIntStateOf(0) }
                 val windowFocused = LocalWindowInfo.current.isWindowFocused
@@ -83,7 +91,7 @@ internal fun ModalPanel(
                                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                                         navigationEpoch++
                                         initialFocusComplete = true
-                                        rememberedKey = observedKey ?: rememberedKey
+                                        observedKey?.let(::rememberFocus)
                                     }
                                 }
                             }
@@ -124,7 +132,7 @@ internal fun ModalPanel(
                                     .onFocusChanged { if (!it.isFocused && observedKey == option.key) observedKey = null }
                                     .then(choiceSemantics),
                                 onClick = {
-                                    rememberedKey = option.key
+                                    rememberFocus(option.key)
                                     initialFocusComplete = true
                                     option.select()
                                 },
@@ -132,7 +140,7 @@ internal fun ModalPanel(
                                     observedKey = option.key
                                     val target = panelFocusIndex(keys, selectedIndex, rememberedKey)
                                     if (initialFocusComplete || keys.getOrNull(target) == option.key) {
-                                        rememberedKey = option.key
+                                        rememberFocus(option.key)
                                         initialFocusComplete = true
                                     }
                                 },
@@ -188,7 +196,7 @@ internal fun ModalPanel(
                             // Item has not attached to this dialog frame yet.
                         }
                         if (observedKey == targetKey) {
-                            rememberedKey = targetKey
+                            rememberFocus(targetKey)
                             initialFocusComplete = true
                             return@LaunchedEffect
                         }

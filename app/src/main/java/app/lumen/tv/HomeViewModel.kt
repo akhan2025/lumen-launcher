@@ -14,6 +14,8 @@ import app.lumen.tv.data.UsageSource
 import app.lumen.tv.data.WatchNextSource
 import app.lumen.tv.domain.AppTile
 import app.lumen.tv.domain.AmbientPreferenceEdit
+import app.lumen.tv.domain.AmbientEntry
+import app.lumen.tv.domain.AmbientExhibitionEdit
 import app.lumen.tv.domain.CollectionEdit
 import app.lumen.tv.domain.ReorderDirection
 import app.lumen.tv.domain.HdmiInput
@@ -60,6 +62,7 @@ internal sealed class HomePreference {
     data class MoveFavorite(val id: String, val direction: ReorderDirection, val fallbackIds: List<String>) : HomePreference()
     data class EditCollection(val edit: CollectionEdit, val availableIds: Set<String>) : HomePreference()
     data class Ambient(val edit: AmbientPreferenceEdit) : HomePreference()
+    data class EditAmbientExhibition(val edit: AmbientExhibitionEdit, val installed: List<AmbientEntry>) : HomePreference()
     object ResetFavorites : HomePreference()
     object ResetPins : HomePreference()
 }
@@ -105,6 +108,9 @@ internal class HomeViewModel(
                         hidden = value.hidden.toSet(),
                         favorites = value.favorites?.toList(),
                         collections = value.collections.map { it.copy(appIds = it.appIds.toList()) },
+                        ambient = value.ambient.copy(exhibitions = value.ambient.exhibitions.map {
+                            it.copy(artworkIds = it.artworkIds.toList())
+                        }),
                     )
                     preferencesRead = true
                     updateRail()
@@ -172,6 +178,12 @@ internal class HomeViewModel(
         changePreference(HomePreference.EditCollection(edit, available))
     }
 
+    fun editAmbientExhibition(edit: AmbientExhibitionEdit, installed: List<AmbientEntry>) {
+        // Use the scanner's immutable session snapshot, not a stale preference
+        // or a synchronous filesystem scan on the remote event thread.
+        changePreference(HomePreference.EditAmbientExhibition(edit, installed.toList()))
+    }
+
     fun reportLaunch(kind: LaunchKind, successful: Boolean) {
         eventChannel.trySend(HomeEvent.LaunchResult(kind, successful))
     }
@@ -236,6 +248,8 @@ internal class HomeViewModel(
                                     is HomePreference.MoveFavorite -> preferences.moveFavorite(change.id, change.direction, change.fallbackIds)
                                     is HomePreference.EditCollection -> preferences.editCollection(change.edit, change.availableIds)
                                     is HomePreference.Ambient -> preferences.editAmbient(change.edit)
+                                    is HomePreference.EditAmbientExhibition ->
+                                        preferences.editAmbientExhibition(change.edit, change.installed)
                                     HomePreference.ResetFavorites -> preferences.resetFavorites()
                                 }
                             },

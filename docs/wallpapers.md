@@ -74,6 +74,23 @@ previous sidecar if the replacement contains none. Credit strings remain
 local, are never interpreted as links or uploaded, and are optional. Keep
 the full provenance/license records with your private pack.
 
+## Personal exhibitions
+
+From the Ambient gallery index, press Up from a collection card to reach
+**My exhibitions**. Create a named exhibition, add or remove artwork by
+category, and arrange its playback sequence. You can rename, duplicate,
+reorder or delete an exhibition without deleting any original photos.
+The editor is a bounded, paginated text list designed for a remote rather
+than a full-resolution photo grid.
+
+Personal exhibitions store up to 12 named collections and 128 unique artwork
+IDs per collection locally. Missing artwork stays saved in its sequence; it
+is skipped during playback and reappears when restored under the same ID.
+An exhibition with no available artwork cannot be played. Playback uses the
+existing gallery preferences, and Back returns to the exhibition detail,
+then the library and your original Home focus. It never changes the Home
+wallpaper or its rotation. No photos or exhibition preferences are uploaded.
+
 ## Expanded ambient-only catalog
 
 Keep the optional large library separate from the fixed Home wallpaper IDs:
