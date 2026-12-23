@@ -111,3 +111,41 @@ Repeat in BAAB order and collect a distinct candidate trace to investigate
 manifest/header scan, verification and decode durations without adding trace
 overhead to the measured comparison. Retain the integrity checks; do not
 trade a faster result for unsafely attributed or stale pixels.
+
+## Reverse-order comparison and trace
+
+[Run 51252333001](https://github.com/akhan2025/lumen-launcher/actions/runs/51252333001)
+used the same candidate app sources (tooling-only commit `d71f3d1`) with the
+opposite BAAB order. Both trials show a faster first-artwork median
+(511 → 441 ms and 487 → 434 ms), but other directions do **not** replicate.
+The second library-open median was 942 → 1027 ms (+9%), return 676 → 905 ms
+(+34%), and next-artwork 145 → 205 ms (+41%); the first candidate install
+was substantially slower than the last. Settled median PSS was 95,599 →
+97,042 KiB in the second trial. The separate open-preview milestone improved,
+but return-preview readiness was slower in both trials (673 → 802 and
+694 → 772 ms). We cannot conclude the full candidate is faster overall.
+
+The distinct candidate-only Android trace yielded 490 completed known spans
+with no reported lost/overwritten or unmatched events. Median durations (ms):
+
+| Internal scope | n | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Legacy header discovery | 22 | 75.8 | 168.1 |
+| Manifest read and validation | 22 | 99.6 | 184.9 |
+| Custom photo header scan | 22 | 35.0 | 92.4 |
+| Representative original verification | 110 | 12.4 | 68.1 |
+| Representative original header | 55 | 0.08 | 0.15 |
+| Thumbnail verification | 110 | 1.32 | 48.1 |
+| Thumbnail decode | 55 | 0.81 | 13.4 |
+| Selected photo verification | 47 | 11.1 | 40.2 |
+| Selected photo decode | 47 | 78.9 | 218.3 |
+
+These spans include I/O and thread scheduling, from a separate traced debug
+run; they are not exclusive CPU costs or actual display presentation.
+The cached-preview path did avoid 55 repeated header/decode spans, but
+thumbnail decoding itself is a small cost. The largest observed opportunity
+is the discovery/manifest path, especially repeat entry and return. Invest in
+fewer repeated external storage lookups, exact-content metadata reuse without
+stale credit risk, and avoiding bitmap retention where the measured benefit
+does not justify it. Keep this issue open for the next candidate and remeasure
+against the current source under the same fixture.
