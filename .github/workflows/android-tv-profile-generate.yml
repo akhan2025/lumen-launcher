@@ -1,0 +1,103 @@
+name: Android TV isolated baseline-profile generator
+
+# Never part of regular APK builds. Same-repository profile-generator changes
+# may exercise this dedicated experiment; explicit dispatch remains available.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-tv-profile-generate.yml'
+      - 'scripts/profile/prepare_profile.py'
+      - 'scripts/profile/profile_producer.gradle.kts.template'
+      - 'scripts/profile/ProfileJourneys.kt.template'
+      - 'scripts/profile/guard_profile_device.py'
+      - 'scripts/profile/export_profile.py'
+      - 'scripts/profile/test_profile_generator.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 12266719
+          packages: ''
+      - name: Host tests and SDK
+        run: |
+          python3 -m unittest discover -s scripts/profile -p 'test_*.py'
+          sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'platform-tools' 'emulator' 'system-images;android-34;android-tv;x86'
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Prepare archived source (never modify checkout)
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/lumen-profile-archive"
+          mkdir "$archive"
+          git archive HEAD | tar -xf - -C "$archive"
+          python3 scripts/profile/prepare_profile.py "$archive" --source-sha "$(git rev-parse HEAD)"
+          cd "$archive"
+          echo 'e996d452d2645e70c01c11143ca2d3742734a28da2bf61f25c82bdc288c9e637  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+      - name: Boot isolated emulator and collect source rules
+        timeout-minutes: 37
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_USER_HOME="$RUNNER_TEMP/lumen-profile-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export ANDROID_ADB_SERVER_PORT=5039
+          export ADB_SERVER_SOCKET=tcp:127.0.0.1:5039
+          export ANDROID_SERIAL=emulator-5560
+          mkdir -p "$ANDROID_AVD_HOME"
+          adb keygen "$ANDROID_USER_HOME/adbkey"
+          export ADB_VENDOR_KEYS="$ANDROID_USER_HOME/adbkey"
+          adb start-server
+          # Refuse arbitrary/emulated-but-enrolled targets before creating our AVD.
+          test -z "$(adb devices | sed '1d' | tr -d '\r\n[:blank:]')"
+          echo no | avdmanager create avd -n lumen-profile -k 'system-images;android-34;android-tv;x86' --device tv_1080p -p "$ANDROID_AVD_HOME/lumen-profile.avd"
+          "$ANDROID_HOME/emulator/emulator" -avd lumen-profile -port 5560 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 >"$RUNNER_TEMP/lumen-profile-emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; adb kill-server || true' EXIT
+          for attempt in {1..48}; do
+            if ! kill -0 "$pid" 2>/dev/null; then echo 'Emulator stopped unexpectedly'; exit 1; fi
+            if adb -s emulator-5560 get-state 2>/dev/null | grep -qx device; then break; fi
+            sleep 5
+          done
+          timeout 300 bash -c 'until [[ $(adb -s emulator-5560 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 5; done'
+          python3 scripts/profile/guard_profile_device.py
+          adb -s emulator-5560 shell wm size 1920x1080
+          adb -s emulator-5560 shell wm density 320
+          adb -s emulator-5560 shell input keyevent KEYCODE_WAKEUP
+          # Guard every Gradle collection boundary; no default launcher or
+          # permission changes. No regular release assembly invokes generation.
+          python3 scripts/profile/guard_profile_device.py
+          (
+            cd "$RUNNER_TEMP/lumen-profile-archive"
+            ./gradlew --no-daemon :app:generateBaselineProfile
+          )
+          python3 scripts/profile/guard_profile_device.py
+          python3 scripts/profile/export_profile.py "$RUNNER_TEMP/lumen-profile-archive" "$RUNNER_TEMP/lumen-profile-evidence" --source-sha "$(git rev-parse HEAD)"
+      - name: Upload source candidate and evidence only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lumen-profile-source-candidate
+          path: |
+            ${{ runner.temp }}/lumen-profile-evidence/baseline-prof.txt
+            ${{ runner.temp }}/lumen-profile-evidence/evidence.json
+          if-no-files-found: error
+          retention-days: 7
