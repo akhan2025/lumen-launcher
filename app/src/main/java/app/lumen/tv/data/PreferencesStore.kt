@@ -17,7 +17,10 @@ import app.lumen.tv.domain.AmbientEntry
 import app.lumen.tv.domain.AmbientExhibitionEdit
 import app.lumen.tv.domain.AmbientExhibitionStorageStatus
 import app.lumen.tv.domain.editAmbientExhibitions
+import app.lumen.tv.domain.AmbientScheduleStorageStatus
+import app.lumen.tv.domain.editAmbientSchedule
 import app.lumen.tv.domain.AmbientPreferences
+import app.lumen.tv.domain.AmbientIdleDelay
 import app.lumen.tv.domain.withAmbientEdit
 import app.lumen.tv.domain.AppCollection
 import app.lumen.tv.domain.CollectionEdit
@@ -50,7 +53,9 @@ private val AmbientOrder = stringPreferencesKey("ambient_order")
 private val AmbientInterval = stringPreferencesKey("ambient_interval")
 private val AmbientFraming = stringPreferencesKey("ambient_framing")
 private val AmbientCaption = stringPreferencesKey("ambient_caption")
+private val AmbientIdle = stringPreferencesKey("ambient_idle_delay")
 private val AmbientExhibitions = stringPreferencesKey("ambient_exhibitions")
+private val AmbientScheduleKey = stringPreferencesKey("ambient_schedule")
 private val DefaultAppDeclutterApplied = booleanPreferencesKey("default_apps_decluttered")
 
 private object DefaultAppDeclutterMigration : DataMigration<Preferences> {
@@ -103,7 +108,16 @@ class PreferencesStore internal constructor(private val dataStore: DataStore<Pre
     suspend fun editCollection(change: CollectionEdit, availableIds: Set<String>) =
         update { it.withCollectionEdit(change, availableIds) }
 
-    suspend fun editAmbient(change: AmbientPreferenceEdit) = update { it.withAmbientEdit(change) }
+    suspend fun editAmbient(change: AmbientPreferenceEdit) {
+        if (change is AmbientPreferenceEdit.Schedule) {
+            dataStore.edit { stored ->
+                val document = stored.scheduleDocument()
+                check(document.status == AmbientScheduleStorageStatus.Ready) { "Schedule data requires recovery" }
+                val edited = editAmbientSchedule(document.schedule, change.change)
+                if (edited != document.schedule) stored[AmbientScheduleKey] = encodeAmbientSchedule(edited)
+            }
+        } else update { it.withAmbientEdit(change) }
+    }
 
     /** Only this explicit edit may touch the versioned exhibition key. A
      * newer/corrupt document remains intact, and unrelated preference writes
@@ -136,6 +150,7 @@ class PreferencesStore internal constructor(private val dataStore: DataStore<Pre
             stored[AmbientInterval] = updated.ambient.interval.id
             stored[AmbientFraming] = updated.ambient.framing.id
             stored[AmbientCaption] = updated.ambient.caption.id
+            stored[AmbientIdle] = updated.ambient.idle.id
             stored[HiddenApps] = updated.hidden
             stored[Wallpaper] = updated.wallpaper.id
             stored[Rotation] = updated.wallpaperRotation.id
@@ -152,11 +167,18 @@ private fun Preferences.exhibitionDocument(): AmbientExhibitionDocument = try {
     AmbientExhibitionDocument(status = AmbientExhibitionStorageStatus.Malformed)
 }
 
+private fun Preferences.scheduleDocument(): AmbientScheduleDocument = try {
+    decodeAmbientSchedule(this[AmbientScheduleKey])
+} catch (_: ClassCastException) {
+    AmbientScheduleDocument(status = AmbientScheduleStorageStatus.Malformed)
+}
+
 private fun Preferences.toLaunchPreferences(): LaunchPreferences {
     val hidden = this[HiddenApps].orEmpty()
     val pinned = decodeAppIds(this[PinnedApps]).orEmpty().filterNot { it in hidden }
     val favorites = decodeAppIds(this[FavoriteApps])?.filterNot { it in hidden }
     val exhibitions = exhibitionDocument()
+    val schedule = scheduleDocument()
     return LaunchPreferences(
         pinned = pinned,
         hidden = hidden,
@@ -169,7 +191,9 @@ private fun Preferences.toLaunchPreferences(): LaunchPreferences {
         collections = decodeCollections(this[Collections]),
         ambient = AmbientPreferences.fromIds(this[AmbientCategory], this[AmbientOrder],
             this[AmbientInterval], this[AmbientFraming], this[AmbientCaption]).copy(
-            exhibitions = exhibitions.exhibitions, exhibitionStorageStatus = exhibitions.status),
+            exhibitions = exhibitions.exhibitions, exhibitionStorageStatus = exhibitions.status,
+            schedule = schedule.schedule, scheduleStorageStatus = schedule.status,
+            idle = try { AmbientIdleDelay.fromId(this[AmbientIdle]) } catch (_: ClassCastException) { AmbientIdleDelay.Off }),
     )
 }
 

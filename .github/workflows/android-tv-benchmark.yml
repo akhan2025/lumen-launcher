@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       baseline:
-        description: Compare against merged optimized layouts, approved layouts, or legacy main
+        description: Compare against validated ambient base, merged optimized layouts, approved layouts, or legacy main
         type: choice
-        options: [optimized, approved, legacy]
+        options: [optimized, ambient-base, approved, legacy]
         default: optimized
 
 permissions:
@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     env:
-      BASELINE_SHA: ${{ inputs.baseline == 'legacy' && 'cc6d1ca172a691d01293b1cb0f578c454d446b59' || inputs.baseline == 'approved' && '1dda2536cd16fcd4477514e07f95255b3a9421fd' || '61f4dba6665ee6f83652134cce009fd83d838c18' }}
+      BASELINE_SHA: ${{ inputs.baseline == 'ambient-base' && 'd9dba54418f1972322fbab7bfbd0dd85f3562147' || inputs.baseline == 'legacy' && 'cc6d1ca172a691d01293b1cb0f578c454d446b59' || inputs.baseline == 'approved' && '1dda2536cd16fcd4477514e07f95255b3a9421fd' || '61f4dba6665ee6f83652134cce009fd83d838c18' }}
       BASELINE_LAYOUTS: ${{ inputs.baseline != 'legacy' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
