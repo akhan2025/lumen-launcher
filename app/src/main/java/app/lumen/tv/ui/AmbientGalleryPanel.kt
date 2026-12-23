@@ -35,6 +35,7 @@ import app.lumen.tv.data.AmbientPhoto
 import app.lumen.tv.domain.AmbientGallerySession
 import app.lumen.tv.domain.AmbientCategory
 import app.lumen.tv.domain.AmbientEntry
+import app.lumen.tv.domain.AmbientChromeVisibility
 import app.lumen.tv.domain.AmbientCaption
 import app.lumen.tv.domain.AmbientFraming
 import app.lumen.tv.domain.AmbientOrder
@@ -85,7 +86,7 @@ internal fun AmbientGalleryPanel(
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
         val foreground = windowFocused && lifecycle.isAtLeast(Lifecycle.State.RESUMED)
         val requester = remember { FocusRequester() }
-        var chromeVisible by remember { mutableStateOf(true) }
+        var chrome by remember { mutableStateOf(AmbientChromeVisibility()) }
         var interaction by remember { mutableIntStateOf(0) }
         var centerDown by remember { mutableStateOf(false) }
         val playing = session.playing
@@ -107,7 +108,7 @@ internal fun AmbientGalleryPanel(
                 session = session.pause()
                 centerDown = false
             } else {
-                chromeVisible = true
+                chrome = chrome.revealAutomatically()
                 interaction++
             }
         }
@@ -126,14 +127,14 @@ internal fun AmbientGalleryPanel(
             // Reveal once when the first frame arrives (even after a slow
             // load), not on every automatically rotated photo.
             if (frameReady) {
-                chromeVisible = true
+                chrome = chrome.revealAutomatically()
                 interaction++
             }
         }
         LaunchedEffect(interaction, foreground) {
-            if (foreground && chromeVisible) {
+            if (foreground && chrome.visible) {
                 delay(AmbientChromeMillis)
-                chromeVisible = false
+                chrome = chrome.timeout()
             }
         }
         BoxWithConstraints(
@@ -148,7 +149,7 @@ internal fun AmbientGalleryPanel(
                             else if (event.type == KeyEventType.KeyUp && centerDown) {
                                 centerDown = false
                                 session = session.togglePlay()
-                                chromeVisible = true
+                                chrome = chrome.revealFromInput()
                                 interaction++
                             }
                             true
@@ -156,14 +157,14 @@ internal fun AmbientGalleryPanel(
                         event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> {
                             if (event.type == KeyEventType.KeyDown) {
                                 session = session.step(forward = event.key == Key.DirectionRight)
-                                chromeVisible = true
+                                chrome = chrome.revealFromInput()
                                 interaction++
                             }
                             true
                         }
                         event.key == Key.DirectionUp || event.key == Key.DirectionDown -> {
                             if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                                chromeVisible = !chromeVisible
+                                chrome = chrome.toggle()
                                 interaction++
                             }
                             true
@@ -196,7 +197,7 @@ internal fun AmbientGalleryPanel(
                     }
                 }
             }
-            if (chromeVisible && frame != null && !empty) {
+            if (chrome.visible && frame != null && !empty) {
                 val compact = maxWidth < 880.dp || maxHeight < 500.dp
                 val photoCount = session.photos.size
                 val frameIndex = session.photos.indexOf(frame.choice) + 1

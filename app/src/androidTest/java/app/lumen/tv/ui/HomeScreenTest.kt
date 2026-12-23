@@ -1368,7 +1368,9 @@ class HomeScreenTest {
             ui.waitUntil(timeoutMillis = 5_000) {
                 ui.onAllNodes(hasTestTag("ambient-artwork") and hasContentDescription("Water Lilies"))
                     .fetchSemanticsNodes().isNotEmpty() &&
-                    ui.onAllNodes(hasTestTag("ambient-controls")).fetchSemanticsNodes().isNotEmpty()
+                    ui.onAllNodes(hasTestTag("ambient-controls")).fetchSemanticsNodes().isNotEmpty() &&
+                    // The artwork can decode before the dialog gains remote focus.
+                    ui.onAllNodes(hasTestTag("ambient-surface") and isFocused()).fetchSemanticsNodes().isNotEmpty()
             }
             ui.onNodeWithTag("ambient-caption").assertDoesNotExist()
             ui.onNodeWithText("Fill (crop)", substring = true).assertIsDisplayed()
