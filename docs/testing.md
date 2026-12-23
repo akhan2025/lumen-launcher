@@ -233,7 +233,7 @@ screenshots or viewing data are written to benchmark evidence.
 ### Same-run ambient comparison
 
 The opt-in [paired ambient workflow](../.github/workflows/android-tv-ambient-comparison.yml)
-compares the pinned validated personal-exhibition revision with a candidate on
+compares the pinned first optimization revision with a candidate on
 one disposable Android TV emulator. It builds matching debug APKs from exact
 source archives, copying the candidate benchmark instrumentation test into
 both archives to use identical observers. Four independent fresh app installs

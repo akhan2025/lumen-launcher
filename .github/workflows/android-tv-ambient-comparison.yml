@@ -4,7 +4,7 @@ name: Android TV paired ambient benchmark
 # or an explicitly dispatched run, not general launcher changes.
 on:
   pull_request:
-    branches: [feature/personal-exhibitions]
+    branches: [feature/ambient-performance-paired]
     paths:
       - 'scripts/benchmark/ambient_compare.py'
       - '.github/workflows/android-tv-ambient-comparison.yml'
@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      BASELINE_SHA: d9dba54418f1972322fbab7bfbd0dd85f3562147
+      BASELINE_SHA: d71f3d161ca4913486423fd02f6ef409f11c3f90
       PAIR_ORDER: ${{ inputs.order || 'candidate-first' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
