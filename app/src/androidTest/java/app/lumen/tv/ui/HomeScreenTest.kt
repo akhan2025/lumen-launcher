@@ -622,6 +622,30 @@ class HomeScreenTest {
         tile("Program 10").assertIsFocused().assertIsDisplayed()
     }
 
+    @Test fun rapidVerticalReversalsNeverSettleOrLaunchAnObsoleteTarget() {
+        start()
+        tile("Alpha").assertIsFocused()
+        val header = tile("Settings").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val clock = ui.onNodeWithTag("home-clock").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        // Reverse across clipped rows before waiting for any reveal to settle.
+        ui.onRoot().performKeyInput {
+            pressKey(Key.DirectionRight)
+            pressKey(Key.DirectionDown)
+            pressKey(Key.DirectionDown)
+            pressKey(Key.DirectionUp)
+            pressKey(Key.DirectionUp)
+        }
+        tile("Beta").assertIsFocused().assertIsDisplayed()
+        assertEquals(header, tile("Settings").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        assertEquals(clock, ui.onNodeWithTag("home-clock").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        key(Key.DirectionCenter)
+        ui.runOnIdle { assertEquals(listOf("b"), calls) }
+        key(Key.DirectionDown)
+        tile("The Voyage").assertIsFocused().assertIsDisplayed()
+        key(Key.DirectionCenter)
+        ui.runOnIdle { assertEquals(listOf("b", "The Voyage"), calls) }
+    }
+
     @Test fun headerShortcutsStayVisibleAndPinnedWhenScrollingThePage() {
         start()
         val hdmi = tile("HDMI").assertIsDisplayed().fetchSemanticsNode().boundsInRoot

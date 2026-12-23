@@ -259,4 +259,15 @@ primary HWUI metrics.
 The dedicated workflow uses GitHub's PR base SHA or the fixed validated main
 revision on manual dispatch, isolated synthetic fixtures and emulator guard.
 Only aggregate fixture labels/timings are uploaded, not raw logs, APKs,
-private artwork or physical-TV identifiers.
+private artwork or physical-TV identifiers. PRs touching the home reveal or
+navigation implementation also trigger this paired comparison.
+
+The distance-bounded vertical reveal candidate preserves eased motion but
+shortens the wait before focus can settle on a fully visible target: 90–140 ms
+for a nonzero reveal instead of a fixed 180 ms. The allowed scroll distance,
+initial HOME snap, horizontal reveal, fixed header, focus restoration and repeat
+handling remain unchanged. Unit tests verify the viewport-relative time budget;
+the native HomeScreen suite covers rapid reversals, latest activation and
+viewport/header stability. The shorter tween deliberately trades some animation
+duration for responsiveness; no performance improvement is established until
+paired timing results and native visual/focus checks are reviewed.

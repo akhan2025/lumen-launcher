@@ -359,7 +359,12 @@ private fun PresetHomeScreen(state: HomeUiState, delegate: HomeActions, homeRese
             else animate(
                 initialValue = pageOffset.toFloat(),
                 targetValue = pageDestination.toFloat(),
-                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                // Focus follows the fully visible destination; keep short
+                // partial reveals responsive without snapping the layout.
+                animationSpec = tween(
+                    pageRevealDurationMs(pageOffset, pageDestination, bodyHeight),
+                    easing = FastOutSlowInEasing,
+                ),
             ) { value, _ -> pageOffset = value.roundToInt() }
             withFrameNanos { }
         }
