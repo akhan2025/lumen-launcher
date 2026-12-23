@@ -2,6 +2,7 @@ package app.lumen.tv.data
 
 import android.content.Context
 import androidx.datastore.core.DataMigration
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -12,6 +13,10 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.lumen.tv.domain.HomePreset
 import app.lumen.tv.domain.AmbientPreferenceEdit
+import app.lumen.tv.domain.AmbientEntry
+import app.lumen.tv.domain.AmbientExhibitionEdit
+import app.lumen.tv.domain.AmbientExhibitionStorageStatus
+import app.lumen.tv.domain.editAmbientExhibitions
 import app.lumen.tv.domain.AmbientPreferences
 import app.lumen.tv.domain.withAmbientEdit
 import app.lumen.tv.domain.AppCollection
@@ -45,6 +50,7 @@ private val AmbientOrder = stringPreferencesKey("ambient_order")
 private val AmbientInterval = stringPreferencesKey("ambient_interval")
 private val AmbientFraming = stringPreferencesKey("ambient_framing")
 private val AmbientCaption = stringPreferencesKey("ambient_caption")
+private val AmbientExhibitions = stringPreferencesKey("ambient_exhibitions")
 private val DefaultAppDeclutterApplied = booleanPreferencesKey("default_apps_decluttered")
 
 private object DefaultAppDeclutterMigration : DataMigration<Preferences> {
@@ -67,8 +73,8 @@ private val Context.launchPreferencesDataStore by preferencesDataStore(
     produceMigrations = { listOf(DefaultAppDeclutterMigration) },
 )
 
-class PreferencesStore(context: Context) {
-    private val dataStore = context.applicationContext.launchPreferencesDataStore
+class PreferencesStore internal constructor(private val dataStore: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.applicationContext.launchPreferencesDataStore)
 
     val state: Flow<LaunchPreferences> = dataStore.data
         .catch { error ->
@@ -99,6 +105,19 @@ class PreferencesStore(context: Context) {
 
     suspend fun editAmbient(change: AmbientPreferenceEdit) = update { it.withAmbientEdit(change) }
 
+    /** Only this explicit edit may touch the versioned exhibition key. A
+     * newer/corrupt document remains intact, and unrelated preference writes
+     * must not serialize a fallback empty list back over it. */
+    suspend fun editAmbientExhibition(change: AmbientExhibitionEdit, installed: List<AmbientEntry>) {
+        val snapshot = installed.toList()
+        dataStore.edit { stored ->
+            val document = stored.exhibitionDocument()
+            check(document.status == AmbientExhibitionStorageStatus.Ready) { "Exhibition data requires recovery" }
+            val edited = editAmbientExhibitions(document.exhibitions, change, snapshot)
+            if (edited != document.exhibitions) stored[AmbientExhibitions] = encodeAmbientExhibitions(edited)
+        }
+    }
+
     suspend fun setWallpaper(choice: WallpaperChoice) = update { it.withWallpaper(choice) }
     suspend fun setWallpaperRotation(rotation: WallpaperRotation) = update { it.withWallpaperRotation(rotation) }
     suspend fun setOnlineArtwork(enabled: Boolean) = update { it.copy(onlineArtwork = enabled) }
@@ -127,10 +146,17 @@ class PreferencesStore(context: Context) {
     }
 }
 
+private fun Preferences.exhibitionDocument(): AmbientExhibitionDocument = try {
+    decodeAmbientExhibitionDocument(this[AmbientExhibitions])
+} catch (_: ClassCastException) {
+    AmbientExhibitionDocument(status = AmbientExhibitionStorageStatus.Malformed)
+}
+
 private fun Preferences.toLaunchPreferences(): LaunchPreferences {
     val hidden = this[HiddenApps].orEmpty()
     val pinned = decodeAppIds(this[PinnedApps]).orEmpty().filterNot { it in hidden }
     val favorites = decodeAppIds(this[FavoriteApps])?.filterNot { it in hidden }
+    val exhibitions = exhibitionDocument()
     return LaunchPreferences(
         pinned = pinned,
         hidden = hidden,
@@ -142,7 +168,8 @@ private fun Preferences.toLaunchPreferences(): LaunchPreferences {
         homePreset = HomePreset.fromId(this[Preset]),
         collections = decodeCollections(this[Collections]),
         ambient = AmbientPreferences.fromIds(this[AmbientCategory], this[AmbientOrder],
-            this[AmbientInterval], this[AmbientFraming], this[AmbientCaption]),
+            this[AmbientInterval], this[AmbientFraming], this[AmbientCaption]).copy(
+            exhibitions = exhibitions.exhibitions, exhibitionStorageStatus = exhibitions.status),
     )
 }
 

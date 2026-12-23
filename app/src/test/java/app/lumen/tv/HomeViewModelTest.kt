@@ -17,6 +17,10 @@ import app.lumen.tv.domain.AmbientOrder
 import app.lumen.tv.domain.AmbientInterval
 import app.lumen.tv.domain.AmbientPreferences
 import app.lumen.tv.domain.AmbientPreferenceEdit
+import app.lumen.tv.domain.AmbientEntry
+import app.lumen.tv.domain.AmbientExhibition
+import app.lumen.tv.domain.AmbientExhibitionEdit
+import app.lumen.tv.domain.withAmbientExhibitionEdit
 import app.lumen.tv.domain.ReorderDirection
 import app.lumen.tv.domain.withMovedFavorite
 import app.lumen.tv.domain.withCollectionEdit
@@ -285,6 +289,28 @@ class HomeViewModelTest {
             AmbientInterval.TwoMinutes)), recreated.state.value.prefs)
     }
 
+    @Test
+    fun exhibitionEditCapturesInstalledSnapshotAndSurvivesPreferenceRecreation() = runTest {
+        val initial = LaunchPreferences(emptyList(), emptySet(), wallpaper = WallpaperChoice.Coast,
+            ambient = AmbientPreferences(category = AmbientCategory.Landscapes, order = AmbientOrder.Shuffle))
+        preferences.value = initial
+        val model = HomeViewModel(sources(), backgroundScope)
+        model.refresh(); runCurrent()
+        val installed = mutableListOf<AmbientEntry>(WallpaperChoice.Alpine)
+        model.editAmbientExhibition(AmbientExhibitionEdit.Create("one", "My Gallery"), installed)
+        runCurrent()
+        model.editAmbientExhibition(AmbientExhibitionEdit.Membership("one", "alpine", true), installed)
+        installed.clear() // edit queued before the caller's mutable list changed
+        runCurrent()
+        model.editAmbientExhibition(AmbientExhibitionEdit.Membership("one", "coast", true), installed)
+        runCurrent()
+        val recreated = HomeViewModel(sources(), backgroundScope)
+        recreated.refresh(); runCurrent()
+        assertEquals(initial.copy(ambient = initial.ambient.copy(exhibitions = listOf(
+            AmbientExhibition("one", "My Gallery", listOf("alpine"))
+        ))), recreated.state.value.prefs)
+    }
+
     private fun sources(
         apps: suspend () -> List<AppTile> = { listOf(tile) },
         programs: suspend () -> List<WatchNextItem> = { emptyList() },
@@ -303,6 +329,7 @@ class HomeViewModelTest {
                 is HomePreference.MoveFavorite -> preferences.value.withMovedFavorite(change.id, change.direction, change.fallbackIds)
                 is HomePreference.EditCollection -> preferences.value.withCollectionEdit(change.edit, change.availableIds)
                 is HomePreference.Ambient -> preferences.value.withAmbientEdit(change.edit)
+                is HomePreference.EditAmbientExhibition -> preferences.value.withAmbientExhibitionEdit(change.edit, change.installed)
                 HomePreference.ResetFavorites -> preferences.value.withAutomaticFavorites()
                 is HomePreference.Wallpaper -> preferences.value.withWallpaper(change.choice)
                 is HomePreference.Rotation -> preferences.value.withWallpaperRotation(change.value)

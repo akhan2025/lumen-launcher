@@ -84,6 +84,10 @@ class HomeScreenTest {
             val old = state.value
             state.value = old.copy(prefs = old.prefs.withAmbientEdit(change))
         }
+        override fun editAmbientExhibition(change: AmbientExhibitionEdit, installed: List<AmbientEntry>) {
+            val old = state.value
+            state.value = old.copy(prefs = old.prefs.withAmbientExhibitionEdit(change, installed))
+        }
         override fun setWallpaper(choice: WallpaperChoice) {
             calls += "wallpaper:" + choice.id
             val prefs = state.value.prefs

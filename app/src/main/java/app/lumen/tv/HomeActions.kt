@@ -3,6 +3,8 @@ package app.lumen.tv
 import app.lumen.tv.data.Artwork
 import app.lumen.tv.domain.DeviceControl
 import app.lumen.tv.domain.AmbientPreferenceEdit
+import app.lumen.tv.domain.AmbientEntry
+import app.lumen.tv.domain.AmbientExhibitionEdit
 import app.lumen.tv.domain.CollectionEdit
 import app.lumen.tv.domain.ReorderDirection
 import app.lumen.tv.domain.AppTile
@@ -40,6 +42,7 @@ interface HomeActions {
     fun moveFavorite(id: String, direction: ReorderDirection)
     fun editCollection(change: CollectionEdit)
     fun editAmbient(change: AmbientPreferenceEdit)
+    fun editAmbientExhibition(change: AmbientExhibitionEdit, installed: List<AmbientEntry>)
     fun setWallpaper(choice: WallpaperChoice)
     fun setWallpaperRotation(rotation: WallpaperRotation)
     fun setOnlineArtwork(enabled: Boolean)
