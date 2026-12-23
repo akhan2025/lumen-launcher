@@ -1,4 +1,5 @@
 """Host-only coverage: no ADB invocation, Gradle, SDK, or TV."""
+import hashlib
 import json
 import shutil
 import tempfile
@@ -42,6 +43,7 @@ class GeneratorTest(unittest.TestCase):
             self.assertIn('id("androidx.baselineprofile") version "1.3.4"', (root / "build.gradle.kts").read_text())
             app = (root / "app/build.gradle.kts").read_text()
             for expected in ("mergeIntoMain = true", "automaticGenerationDuringBuild = false",
+                             'include("app.lumen.tv.**")',
                              'baselineProfile(project(":baseline-profile"))',
                              'signingConfig = signingConfigs.getByName("debug")'):
                 self.assertIn(expected, app)
@@ -105,15 +107,75 @@ class GeneratorTest(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 app_profile(raw)
 
+    def export_fixture(self, root):
+        path = root / "app/src/main/generated/baselineProfiles/baseline-prof.txt"
+        path.parent.mkdir(parents=True)
+        (root / "lumen-profile-source.json").write_text(json.dumps({
+            "source_sha": SHA, "benchmark_version": "1.3.4", "fixture": "synthetic",
+            "fixture_sha256": "b" * 64, "journey_sha256": "c" * 64,
+        }))
+        return path
+
+    def test_export_large_dependency_profile_keeps_small_app_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = self.export_fixture(root)
+            # Over the old 1.5 MB whole-file cap, with distinct valid dependency rules.
+            raw = COMPLETE + "\n" + "\n".join(
+                f"HLandroidx/compose/runtime/Dependency;->method{i:06d}()V"
+                for i in range(32_000))
+            path.write_text(raw)
+            self.assertGreater(path.stat().st_size, 1_500_000)
+            output = root / "result"
+            export(root, output, SHA)
+            expected = "\n".join(sorted(COMPLETE.splitlines())) + "\n"
+            self.assertEqual(expected, (output / "baseline-prof.txt").read_text())
+            evidence = json.loads((output / "evidence.json").read_text())
+            self.assertEqual(path.stat().st_size, evidence["generated_profile_bytes"])
+            self.assertEqual(len(expected.encode()), evidence["source_profile_bytes"])
+            self.assertEqual(hashlib.sha256(expected.encode()).hexdigest(),
+                             evidence["source_profile_sha256"])
+
+    def test_export_rejects_oversized_app_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = self.export_fixture(root)
+            path.write_text(COMPLETE + "\n" + "\n".join(
+                f"HLapp/lumen/tv/Unrelated;->method{i:06d}WithLongName()V"
+                for i in range(32_000)))
+            self.assertGreater(path.stat().st_size, 1_500_000)
+            output = root / "result"
+            with self.assertRaisesRegex(ValueError, "App-owned profile exceeds"):
+                export(root, output, SHA)
+            self.assertFalse(output.exists())
+
+    def test_export_distinguishes_missing_empty_symlink_and_input_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = self.export_fixture(root)
+            output = root / "result"
+            with self.assertRaisesRegex(ValueError, "Generated profile missing"):
+                export(root, output, SHA)
+            path.touch()
+            with self.assertRaisesRegex(ValueError, "Generated profile is empty"):
+                export(root, output, SHA)
+            path.unlink()
+            target = root / "outside-profile.txt"
+            target.write_text(COMPLETE)
+            path.symlink_to(target)
+            with self.assertRaisesRegex(ValueError, "Generated profile must be a regular file"):
+                export(root, output, SHA)
+            path.unlink()
+            with path.open("wb") as stream:
+                stream.truncate(16 * 1024 * 1024 + 1)
+            with self.assertRaisesRegex(ValueError, "Generated profile exceeds raw input limit"):
+                export(root, output, SHA)
+            self.assertFalse(output.exists())
+
     def test_export_refuses_wrong_sha_and_exports_only_candidate(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "app/src/main/generated/baselineProfiles").mkdir(parents=True)
-            (root / "app/src/main/generated/baselineProfiles/baseline-prof.txt").write_text(COMPLETE)
-            (root / "lumen-profile-source.json").write_text(json.dumps({
-                "source_sha": SHA, "benchmark_version": "1.3.4", "fixture": "synthetic",
-                "fixture_sha256": "b" * 64, "journey_sha256": "c" * 64,
-            }))
+            self.export_fixture(root).write_text(COMPLETE)
             output = root / "result"
             with self.assertRaises(ValueError):
                 export(root, output, "b" * 40)

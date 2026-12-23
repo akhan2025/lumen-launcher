@@ -25,7 +25,8 @@ measure this change.
   build, pin both producer and library to 1.3.4, and set
   `targetProjectPath = ":app"`. Consumer plugin settings:
   `mergeIntoMain = true`, `saveInSrc = true`,
-  `automaticGenerationDuringBuild = false`, connected devices explicitly
+  `automaticGenerationDuringBuild = false`, a package filter
+  `include("app.lumen.tv.**")` on the scratch consumer, connected devices explicitly
   enabled in producer. Use the separate generation workflow and verify the
   profile-generation variants built by the plugin are nondebuggable,
   unminified, and signed only with a disposable test key.
@@ -109,10 +110,16 @@ coverage. They do not establish a working Gradle producer or prove ART
 generated any methods: the dedicated emulator job is the first integration
 test. If the actual producer task, focus/semantics route or strict stability
 gate fails, inspect that scoped experiment before accepting a profile.
-`scripts/profile/export_profile.py` deliberately rejects stale or missing
-output, filters BenchmarkActivity and probe rules, validates coverage, and
-writes evidence with the explicit status *not packaged, installed or
-performance-validated*. Never commit the candidate artifact automatically.
+`scripts/profile/export_profile.py` deliberately rejects stale, missing,
+empty or non-regular output and reports the raw byte count. It separately
+bounds raw human-readable input to 16 MiB, filters dependency, BenchmarkActivity
+and probe rules, validates all three journey families, and retains the
+1,500,000-byte limit on the filtered app-owned candidate. This avoids applying
+the candidate limit to a dependency-heavy intermediate; the compiled-profile
+acceptance gate is unchanged. Evidence includes raw and filtered byte counts,
+rule counts and the SHA-256 of the exact exported bytes, with the explicit
+status *not packaged, installed or performance-validated*. Never commit the
+candidate artifact automatically.
 
 ## Actual packaged-profile acceptance
 

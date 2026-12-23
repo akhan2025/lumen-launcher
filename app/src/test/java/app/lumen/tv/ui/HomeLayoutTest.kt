@@ -37,6 +37,21 @@ class HomeLayoutTest {
         assertEquals(130, revealScrollOffset(130, 130, 580, 450, 700))
     }
 
+    @Test fun verticalRevealUsesAViewportRelativeMotionBudget() {
+        assertEquals(0, pageRevealDurationMs(130, 130, 600))
+        val short = pageRevealDurationMs(130, 190, 600)
+        val medium = pageRevealDurationMs(130, 430, 600)
+        val full = pageRevealDurationMs(130, 730, 600)
+        assertTrue(short in 90..100)
+        assertTrue(medium > short)
+        assertTrue(full > medium)
+        assertTrue(full <= 140)
+        assertEquals(full, pageRevealDurationMs(130, 1330, 600))
+        assertEquals(medium, pageRevealDurationMs(430, 130, 600))
+        assertEquals(medium, pageRevealDurationMs(260, 860, 1200))
+        assertTrue(pageRevealDurationMs(0, 100, 0) in 90..140)
+    }
+
     @Test fun rowTransitionsRevealOnlyClippedContent() {
         assertEquals(90, revealScrollOffset(0, 390, 540, 450, 700))
         assertEquals(390, revealScrollOffset(490, 390, 540, 450, 700))

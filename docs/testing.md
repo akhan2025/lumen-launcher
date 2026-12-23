@@ -228,3 +228,46 @@ with `review_scope=ambient-store`. It still builds the native APKs and uses a
 disposable TV emulator, but runs only the ambient preference/codec tests. The
 default `full` scope, required for full runtime acceptance, covers all tests,
 paired viewport routes, synthetic screenshots and the ambient benchmark.
+
+### Optional remote focus-to-outline diagnostic (#22)
+
+The **Android TV focused outline timing** workflow is independent of the usual
+HWUI frame-time benchmark. It builds two optimized, disposable source archives
+with the same checked synthetic patch to `FocusTile` and the fixture Activity.
+No focus-timing code enters the normal launcher build or the main comparative
+benchmark. The two separate runner jobs alternate layout install order; each
+layout group has a warmup and three fresh fixture runs.
+
+The fixture intercepts a settled D-pad key's Activity dispatch, identifies the
+actual Compose tile-focus gain, and records the first subsequent draw of that
+focused tile's outline. It does not claim remote hardware input latency, full
+screen presentation, or display-panel timing. The expected route repeats
+Right/Left between the first two favorites and Down/Down/Up/Up through the
+known lower rails, with 800 ms between keys; this is distinct from rapid
+key-repeat behavior. The Cinema setup navigation is excluded before arming.
+
+Each run requires 18 exact source/target transitions, positive monotonic
+timestamps, a unique start and draw per sequence, and final focus restoration.
+Missing or mismatched samples are preserved as incomplete evidence, not
+invented timings. The output reports dispatch-to-gain, gain-to-outline, and
+dispatch-to-outline medians, nearest-rank p95 and ranges by direction with all
+individual samples. Compare across the jobs before proposing a production
+change. A small p95 delta on a software-rendered emulator is not enough to
+claim a speedup, and these diagnostics cannot be pooled with the unobserved
+primary HWUI metrics.
+
+The dedicated workflow uses GitHub's PR base SHA or the fixed validated main
+revision on manual dispatch, isolated synthetic fixtures and emulator guard.
+Only aggregate fixture labels/timings are uploaded, not raw logs, APKs,
+private artwork or physical-TV identifiers. PRs touching the home reveal or
+navigation implementation also trigger this paired comparison.
+
+The distance-bounded vertical reveal candidate preserves eased motion but
+shortens the wait before focus can settle on a fully visible target: 90–140 ms
+for a nonzero reveal instead of a fixed 180 ms. The allowed scroll distance,
+initial HOME snap, horizontal reveal, fixed header, focus restoration and repeat
+handling remain unchanged. Unit tests verify the viewport-relative time budget;
+the native HomeScreen suite covers rapid reversals, latest activation and
+viewport/header stability. The shorter tween deliberately trades some animation
+duration for responsiveness; no performance improvement is established until
+paired timing results and native visual/focus checks are reviewed.

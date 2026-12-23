@@ -65,3 +65,15 @@ internal fun revealScrollOffset(
     }
     return desired.coerceIn(0, maxScroll.coerceAtLeast(0))
 }
+
+/**
+ * A partial vertical reveal should not keep the destination focus waiting
+ * for a full-page animation. Preserve eased movement, bounded to 90–140 ms
+ * for any nonzero distance, independent of screen pixel density.
+ */
+internal fun pageRevealDurationMs(current: Int, destination: Int, viewportSize: Int): Int {
+    if (current == destination) return 0
+    val viewport = viewportSize.coerceAtLeast(1).toLong()
+    val distance = kotlin.math.abs(destination.toLong() - current.toLong()).coerceAtMost(viewport)
+    return 90 + (50L * distance / viewport).toInt()
+}

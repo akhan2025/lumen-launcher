@@ -1,0 +1,111 @@
+name: Android TV ambient soak
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-tv-ambient-soak.yml'
+      - 'scripts/benchmark/ambient_soak_report.py'
+      - 'scripts/benchmark/test_ambient_soak_report.py'
+      - 'app/src/androidTest/java/app/lumen/tv/ui/AmbientBenchmarkTest.kt'
+  workflow_dispatch:
+    inputs:
+      duration_seconds:
+        description: Manual-playback duration in seconds; use 1800 or 3600 for long runs
+        type: choice
+        options: ['60', '1800', '3600']
+        default: '60'
+
+permissions:
+  contents: read
+
+jobs:
+  manual-soak:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      DURATION_SECONDS: ${{ inputs.duration_seconds || '60' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Verify Gradle wrapper
+        run: echo 'e996d452d2645e70c01c11143ca2d3742734a28da2bf61f25c82bdc288c9e637  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 12266719
+          packages: ''
+      - name: Validate analyzer
+        run: python3 -m unittest discover -s scripts/benchmark -p 'test_ambient_soak_report.py'
+      - name: Install clean Android TV emulator image
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'platform-tools' 'emulator' 'system-images;android-34;android-tv;x86'
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Build debug and instrumentation APKs
+        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Run isolated TV manual soak
+        timeout-minutes: 78
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$DURATION_SECONDS" in 60|1800|3600) ;; *) exit 1 ;; esac
+          mkdir -p soak-evidence
+          serial=emulator-5560
+          export ANDROID_USER_HOME="$RUNNER_TEMP/lumen-soak-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          adb keygen "$ANDROID_USER_HOME/adbkey"
+          export ADB_VENDOR_KEYS="$ANDROID_USER_HOME/adbkey"
+          adb kill-server || true
+          adb start-server
+          devices="$(adb devices | awk 'NR>1 && NF {print $1, $2}')"
+          test -z "$devices"
+          echo no | avdmanager create avd -n lumen-soak -k 'system-images;android-34;android-tv;x86' --device tv_1080p -p "$ANDROID_AVD_HOME/lumen-soak.avd"
+          test -f "$ANDROID_AVD_HOME/lumen-soak.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx lumen-soak
+          "$ANDROID_HOME/emulator/emulator" -avd lumen-soak -port 5560 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 >"$RUNNER_TEMP/soak-emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..48}; do
+            kill -0 "$pid" 2>/dev/null || exit 1
+            if adb -s "$serial" get-state 2>/dev/null | grep -qx device; then break; fi
+            sleep 5
+          done
+          test "$(adb devices | awk 'NR>1 && NF {print $1, $2}')" = "$serial device"
+          timeout 300 bash -c 'until [[ $(adb -s emulator-5560 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 5; done'
+          test "$(adb -s "$serial" emu avd name | tr -d '\r' | head -1)" = lumen-soak
+          test "$(adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          test "$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" = 34
+          test "$(adb -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')" = x86
+          adb -s "$serial" shell wm size 1920x1080
+          adb -s "$serial" shell wm density 320
+          adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          adb -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
+          adb -s "$serial" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          printf '{"sourceSha":"%s","avd":"lumen-soak","sdk":34,"abi":"x86","renderer":"swiftshader_indirect","viewport":"1920x1080","densityDpi":320,"durationSeconds":%s}\n' "$(git rev-parse HEAD)" "$DURATION_SECONDS" >soak-evidence/provenance.json
+          failed=0
+          adb -s "$serial" shell am instrument -w -r -e lumenAmbientSoak true -e lumenSoakSeconds "$DURATION_SECONDS" -e class 'app.lumen.tv.ui.AmbientBenchmarkTest#soakSyntheticCatalogManualPlayback' app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/soak.txt" || failed=1
+          grep -Eq '^OK \(1 test\)' "$RUNNER_TEMP/soak.txt" || failed=1
+          if adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-ambient-soak/summary.json soak-evidence/raw.json; then
+            python3 scripts/benchmark/ambient_soak_report.py soak-evidence/raw.json > soak-evidence/review.json || failed=1
+            cat soak-evidence/review.json
+          else
+            failed=1
+          fi
+          test "$failed" -eq 0
+      - name: Upload synthetic soak evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lumen-ambient-soak
+          path: soak-evidence/
+          if-no-files-found: warn
+          retention-days: 7

@@ -80,6 +80,11 @@ baselineProfile {
     mergeIntoMain = true
     saveInSrc = true
     automaticGenerationDuringBuild = false
+    // The ordinary APK already includes dependency profiles. Keep this
+    // scratch experiment focused on app-owned human-readable rules.
+    filter {
+        include("app.lumen.tv.**")
+    }
 }
 """
 
