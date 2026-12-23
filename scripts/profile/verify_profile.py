@@ -34,8 +34,7 @@ def app_methods(profile):
     return result
 
 
-def check_source(source):
-    methods = app_methods(source)
+def check_journeys(methods, profile_label):
     families = {
         "startup": ("MainActivity", "HomeViewModel"),
         "home": ("ui/HomeScreen", "ui/HomeNavigation", "ui/FocusTile", "ui/HomeLayout"),
@@ -45,8 +44,12 @@ def check_source(source):
                         for rule in methods)
               for name, prefixes in families.items()}
     if not all(counts.values()):
-        raise ValueError("Generated source profile misses a critical journey family: " + str(counts))
+        raise ValueError(f"{profile_label} profile misses a critical journey family: " + str(counts))
     return counts
+
+
+def check_source(source):
+    return check_journeys(app_methods(source), "Generated source")
 
 
 def packed_profiles(apk):
@@ -71,12 +74,16 @@ def packed_profiles(apk):
 
 
 def verify(source, control_rules, candidate_rules, control_apk, candidate_apk):
-    coverage = check_source(source)
+    source_methods = app_methods(source)
+    coverage = check_journeys(source_methods, "Generated source")
     control = app_methods(control_rules)
     candidate = app_methods(candidate_rules)
+    candidate_coverage = check_journeys(candidate, "Decoded candidate")
     added = candidate - control
-    if not added:
-        raise ValueError("No extra app-owned methods survived release profile compilation")
+    added_from_source = added & source_methods
+    if not added_from_source:
+        raise ValueError("No newly added app-owned methods match the source profile; "
+                         "review strict deobfuscation and R8 rewrites manually")
     control_packed = packed_profiles(control_apk)
     candidate_packed = packed_profiles(candidate_apk)
     key = "assets/dexopt/baseline.prof"
@@ -84,9 +91,11 @@ def verify(source, control_rules, candidate_rules, control_apk, candidate_apk):
         raise ValueError("Packaged compiled profiles did not differ")
     return {
         "source_journey_method_counts": coverage,
+        "candidate_journey_method_counts": candidate_coverage,
         "control_app_methods": len(control),
         "candidate_app_methods": len(candidate),
         "new_app_methods": len(added),
+        "new_source_matching_app_methods": len(added_from_source),
         "control_profiles": control_packed,
         "candidate_profiles": candidate_packed,
     }

@@ -95,12 +95,16 @@ python3 scripts/profile/verify_profile.py \
 python3 -m unittest discover -s scripts/profile -p 'test_*.py'
 ```
 
-The initial host gate requires startup, Home and ambient source-method
-coverage, verifies each APK has exactly one profile and metadata entry with
-the expected binary headers and bounded size, and proves that strict decoded
-candidate rules introduce additional app-owned methods versus control. It
-is deliberately fail-closed for unknown HRF syntax/fixture classes and does
-not pretend that binary asset presence proves profile installation. If the
+The initial host gate requires startup, Home and ambient method coverage
+in both the source and strictly deobfuscated candidate profile, verifies
+that each APK has exactly one profile and metadata entry with the expected
+binary headers and bounded size, and requires at least one newly added
+app-owned method versus control to match a source rule. It is deliberately
+fail-closed for unknown HRF syntax/fixture classes. If R8 rewriting or
+inlining removes all source-identical newly added methods, the gate fails:
+review the actual per-APK mapping and strict decoded rules manually before
+continuing. Neither a host-side success nor binary asset presence proves
+profile installation or use by ART. If the
 installed SDK lacks profgen, obtain an approved official SDK tool version in
 CI instead of making a weaker claim. Validate normal APK identity,
 manifest/signing, fixture absence and native runtime/viewport regression

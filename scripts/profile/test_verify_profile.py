@@ -56,6 +56,9 @@ class ProfileGateTest(unittest.TestCase):
             self.assertEqual(result["new_app_methods"], 3)
             self.assertEqual(result["source_journey_method_counts"],
                              {"startup": 1, "home": 1, "ambient": 1})
+            self.assertEqual(result["candidate_journey_method_counts"],
+                             {"startup": 1, "home": 1, "ambient": 1})
+            self.assertEqual(result["new_source_matching_app_methods"], 3)
 
     def test_rejects_dependency_only_or_flag_only_change(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -64,6 +67,21 @@ class ProfileGateTest(unittest.TestCase):
             for decoded in (LIBRARY, MAIN[1:]):
                 with self.subTest(decoded=decoded), self.assertRaises(ValueError):
                     verify(SOURCE, MAIN, decoded, control, candidate)
+
+    def test_rejects_unrelated_extra_method_when_critical_families_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            control = self.apk(tmp, "control.apk", b"base")
+            candidate = self.apk(tmp, "candidate.apk", b"next")
+            unrelated = "HLapp/lumen/tv/Unrelated;->work()V"
+            with self.assertRaisesRegex(ValueError, "match the source profile"):
+                verify(SOURCE, SOURCE, SOURCE + "\n" + unrelated, control, candidate)
+
+    def test_rejects_candidate_loss_of_critical_family_even_when_source_matches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            control = self.apk(tmp, "control.apk", b"base")
+            candidate = self.apk(tmp, "candidate.apk", b"next")
+            with self.assertRaisesRegex(ValueError, "Decoded candidate profile misses"):
+                verify(SOURCE, LIBRARY, MAIN + "\n" + HOME, control, candidate)
 
     def test_rejects_unchanged_compiled_profile(self):
         with tempfile.TemporaryDirectory() as tmp:
