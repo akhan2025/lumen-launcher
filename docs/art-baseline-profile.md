@@ -60,7 +60,7 @@ state, go next/back, return to library and then Home. Use only generated local
 wallpaper images or the shipped gradient fallback and synthetic metadata. Do
 not click-launch unrelated apps. For each segment, assert the expected
 accessible label/focus; a failed/unreachable segment must fail generation
-rather than silently emit a partial profile. Test Kino/Essential separately
+rather than silently emit a partial profile. Test Cinema/Essential separately
 if their distinct paths are not covered in Gallery.
 
 Collect only app-owned rules in the reviewed source (keep existing AndroidX
