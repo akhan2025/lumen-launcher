@@ -167,7 +167,7 @@ class Bench:
             raise RuntimeError("ART speed compilation failed: " + compilation)
         return compilation.strip()
 
-    def launch(self, component, preset=None, observe_wallpaper_draw=False, observe_focus=False):
+    def launch(self, component, preset=None, observe_wallpaper_draw=False, observe_focus=False, observe_focus_timing=False):
         args = ["am", "start", "-W", "-n", component]
         if preset:
             args += ["--es", "preset", preset]
@@ -175,6 +175,8 @@ class Bench:
             args += ["--ez", "wallpaper_timing", "true"]
         if observe_focus:
             args += ["--ez", "focus_preflight", "true"]
+        if observe_focus_timing:
+            args += ["--ez", "focus_timing", "true"]
         for attempt in range(3):
             self.shell("am", "force-stop", PKG)
             time.sleep(.6)
@@ -211,8 +213,9 @@ class Bench:
         root = ET.fromstring(self.shell("cat", path))
         return parse_ui(root)
 
-    def favorites(self, preset, observe_wallpaper_draw=False, observe_focus=False):
-        self.launch(FIXTURE, preset, observe_wallpaper_draw=observe_wallpaper_draw, observe_focus=observe_focus)
+    def favorites(self, preset, observe_wallpaper_draw=False, observe_focus=False, observe_focus_timing=False):
+        self.launch(FIXTURE, preset, observe_wallpaper_draw=observe_wallpaper_draw, observe_focus=observe_focus,
+                    observe_focus_timing=observe_focus_timing)
         time.sleep(2)
         if preset == "cinema":
             self.keys([20, 20], .65)  # feature -> Watch Next -> Favorites
