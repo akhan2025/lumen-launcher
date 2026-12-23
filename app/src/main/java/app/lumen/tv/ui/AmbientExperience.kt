@@ -12,6 +12,8 @@ private sealed interface AmbientScreen {
     object Interval : AmbientScreen
     object Framing : AmbientScreen
     object Caption : AmbientScreen
+    data class Personal(val initialId: String? = null) : AmbientScreen
+    data class PersonalExhibit(val id: String, val name: String, val photos: List<AmbientEntry>) : AmbientScreen
     data class Exhibit(val category: AmbientCategory, val start: AmbientEntry = WallpaperChoice.Gradient) : AmbientScreen
 }
 
@@ -23,6 +25,7 @@ internal fun AmbientExperience(
     preferences: AmbientPreferences,
     onEdit: (AmbientPreferenceEdit) -> Unit,
     onClose: () -> Unit,
+    onExhibitionEdit: ((AmbientExhibitionEdit, List<AmbientEntry>) -> Unit)? = null,
 ) {
     val context = LocalContext.current.applicationContext
     var screen by remember(scene) { mutableStateOf<AmbientScreen>(
@@ -55,7 +58,7 @@ internal fun AmbientExperience(
         // All rather than showing the same thumbnail twice.
         categoryFirst + (AmbientCategory.All to (all.firstOrNull { it !in used } ?: all.firstOrNull()))
     }
-    val exhibitOpen = screen is AmbientScreen.Exhibit
+    val exhibitOpen = screen is AmbientScreen.Exhibit || screen is AmbientScreen.PersonalExhibit
     LaunchedEffect(context, representatives, scanRevision, exhibitOpen) {
         if (scene != null || exhibitOpen) return@LaunchedEffect
         for (entry in representatives.values.filterNotNull().distinct()) {
@@ -80,7 +83,10 @@ internal fun AmbientExperience(
                 openInterval = { screen = AmbientScreen.Interval },
                 openFraming = { screen = AmbientScreen.Framing },
                 openCaption = { screen = AmbientScreen.Caption },
-                close = onClose)
+                close = onClose,
+                openExhibitions = onExhibitionEdit?.let {
+                    { libraryFocus = "personal-exhibitions"; screen = AmbientScreen.Personal() }
+                })
         }
         AmbientScreen.Order -> ModalPanel("Ambient playback", "Shuffle visits every available photo before repeating.",
             AmbientOrder.values().map { order ->
@@ -112,6 +118,37 @@ internal fun AmbientExperience(
                     library()
                 }
             } + PanelOption("back", "Back", ::library), ::library)
+        is AmbientScreen.Personal -> PersonalExhibitionsPanel(
+            exhibitions = preferences.exhibitions,
+            installed = pack,
+            onEdit = { change -> onExhibitionEdit?.invoke(change, pack) },
+            onPlay = { id ->
+                preferences.exhibitions.firstOrNull { it.id == id }?.let { exhibition ->
+                    val photos = resolveAmbientExhibition(exhibition, pack)
+                    if (photos.isNotEmpty()) {
+                        screen = AmbientScreen.PersonalExhibit(id, exhibition.name, photos)
+                    }
+                }
+            },
+            onClose = ::library,
+            initialExhibitionId = page.initialId,
+            recoveryMessage = when (preferences.exhibitionStorageStatus) {
+                AmbientExhibitionStorageStatus.Ready -> null
+                AmbientExhibitionStorageStatus.Malformed -> "Saved exhibition data cannot be read. Your original data has been preserved."
+                AmbientExhibitionStorageStatus.Oversized -> "Saved exhibition data exceeds the supported size. Your original data has been preserved."
+                AmbientExhibitionStorageStatus.UnsupportedVersion -> "Saved exhibitions require a newer version of Lumen. Your original data has been preserved."
+            },
+        )
+        is AmbientScreen.PersonalExhibit -> AmbientGalleryPanel(
+            WallpaperChoice.Gradient, page.photos, AmbientCategory.All, preferences.order, preferences.interval,
+            preferences.framing, preferences.caption,
+            exitLabel = "Back to exhibition",
+            exhibitionTitle = page.name,
+            onClose = {
+                screen = AmbientScreen.Personal(page.id)
+                scanRevision++
+            },
+        )
         is AmbientScreen.Exhibit -> {
             val category = if (scene != null && scene !in pack) AmbientCategory.All else page.category
             val photos = remember(pack, category) { ambientPhotos(pack, category) }

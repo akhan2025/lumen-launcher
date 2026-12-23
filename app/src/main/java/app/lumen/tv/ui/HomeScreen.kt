@@ -671,7 +671,8 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
         is Panel.Collections -> CollectionsPanel(state, actions,
             onLaunch = { dismiss(); actions.launchApp(it) }, onClose = ::closePanel,
             initialCollectionId = open.initialCollectionId)
-        is Panel.Ambient -> AmbientExperience(open.start, state.prefs.ambient, actions::editAmbient, onClose = ::dismiss)
+        is Panel.Ambient -> AmbientExperience(open.start, state.prefs.ambient, actions::editAmbient,
+            onClose = ::dismiss, onExhibitionEdit = actions::editAmbientExhibition)
         is Panel.ProgramDetails -> {
             val item = state.programs.firstOrNull { it.id == open.id }
             if (item == null) {

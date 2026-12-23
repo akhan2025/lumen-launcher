@@ -63,6 +63,7 @@ internal fun AmbientLibraryPanel(
     openFraming: () -> Unit,
     openCaption: () -> Unit,
     close: () -> Unit,
+    openExhibitions: (() -> Unit)? = null,
 ) {
     val cards = remember(pack) {
         AmbientCategory.values().associateWith { CollectionCard(it, ambientPhotos(pack, it)) }
@@ -76,7 +77,8 @@ internal fun AmbientLibraryPanel(
         val cities = cards.getValue(AmbientCategory.Cities).key
         val fineArt = cards.getValue(AmbientCategory.FineArt).key
         val controlKeys = listOf("playback", "duration", "framing", "caption", "back")
-        val keys = listOf(all, landscapes, wildlife, cities, fineArt) + controlKeys
+        val exhibitionsKey = "personal-exhibitions".takeIf { openExhibitions != null }
+        val keys = listOf(all, landscapes, wildlife, cities, fineArt) + controlKeys + listOfNotNull(exhibitionsKey)
         val requesters = remember(keys) { keys.associateWith { FocusRequester() } }
         // Geometry and navigation are explicitly paired. Left/Right never
         // scroll the screen, and vertical motion has a deterministic target.
@@ -85,9 +87,10 @@ internal fun AmbientLibraryPanel(
         val nav = remember(keys) {
             val result = mutableMapOf<String, List<String?>>()
             // Direction order: [left, right, up, down].
-            result[all] = listOf(null, landscapes, null, "playback")
-            result[landscapes] = listOf(all, wildlife, null, cities)
-            result[wildlife] = listOf(landscapes, null, null, fineArt)
+            result[all] = listOf(null, landscapes, exhibitionsKey, "playback")
+            result[landscapes] = listOf(all, wildlife, exhibitionsKey, cities)
+            result[wildlife] = listOf(landscapes, null, exhibitionsKey, fineArt)
+            if (exhibitionsKey != null) result[exhibitionsKey] = listOf(null, null, null, wildlife)
             result[cities] = listOf(all, fineArt, landscapes, "framing")
             result[fineArt] = listOf(cities, null, wildlife, "caption")
             val above = listOf(all, all, cities, fineArt, fineArt)
@@ -169,8 +172,15 @@ internal fun AmbientLibraryPanel(
                         Text("Choose a collection to begin", color = ExhibitionPaper.copy(alpha = .64f),
                             fontSize = if (compact) 12.sp else 15.sp, maxLines = 1)
                     }
-                    Text("Local library", color = ExhibitionGold, fontSize = if (compact) 12.sp else 15.sp,
-                        maxLines = 1)
+                    if (openExhibitions != null && exhibitionsKey != null) {
+                        ExhibitionControl("My exhibitions", null,
+                            Modifier.width(if (compact) 144.dp else 168.dp)
+                                .height(if (compact) 38.dp else 46.dp).then(target(exhibitionsKey)),
+                            compact, openExhibitions, { focused(exhibitionsKey) })
+                    } else {
+                        Text("Local library", color = ExhibitionGold, fontSize = if (compact) 12.sp else 15.sp,
+                            maxLines = 1)
+                    }
                 }
                 Spacer(Modifier.height(gap))
                 Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gap)) {
