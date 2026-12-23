@@ -87,6 +87,8 @@ data class AmbientPreferences(
     val caption: AmbientCaption = AmbientCaption.Discreet,
     val exhibitions: List<AmbientExhibition> = emptyList(),
     val exhibitionStorageStatus: AmbientExhibitionStorageStatus = AmbientExhibitionStorageStatus.Ready,
+    val schedule: AmbientSchedule = AmbientSchedule(),
+    val scheduleStorageStatus: AmbientScheduleStorageStatus = AmbientScheduleStorageStatus.Ready,
 ) {
     companion object {
         fun fromIds(category: String?, order: String?, interval: String?, framing: String? = null, caption: String? = null) =
@@ -101,6 +103,7 @@ sealed interface AmbientPreferenceEdit {
     data class Interval(val value: AmbientInterval) : AmbientPreferenceEdit
     data class Framing(val value: AmbientFraming) : AmbientPreferenceEdit
     data class Caption(val value: AmbientCaption) : AmbientPreferenceEdit
+    data class Schedule(val change: AmbientScheduleEdit) : AmbientPreferenceEdit
 }
 
 /** Apply one field to the latest persisted snapshot so edits do not race with other preferences. */
@@ -110,6 +113,10 @@ fun LaunchPreferences.withAmbientEdit(edit: AmbientPreferenceEdit): LaunchPrefer
     is AmbientPreferenceEdit.Interval -> ambient.copy(interval = edit.value)
     is AmbientPreferenceEdit.Framing -> ambient.copy(framing = edit.value)
     is AmbientPreferenceEdit.Caption -> ambient.copy(caption = edit.value)
+    is AmbientPreferenceEdit.Schedule -> {
+        check(ambient.scheduleStorageStatus == AmbientScheduleStorageStatus.Ready)
+        ambient.copy(schedule = editAmbientSchedule(ambient.schedule, edit.change))
+    }
 })
 
 
