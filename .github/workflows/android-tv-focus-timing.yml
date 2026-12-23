@@ -7,6 +7,9 @@ on:
       - 'scripts/benchmark/focus_timing.py'
       - 'scripts/benchmark/focus_run.py'
       - 'scripts/benchmark/test_focus_timing.py'
+      - 'app/src/main/java/app/lumen/tv/ui/HomeScreen.kt'
+      - 'app/src/main/java/app/lumen/tv/ui/HomeLayout.kt'
+      - 'app/src/main/java/app/lumen/tv/domain/HomeNavigation.kt'
       - '.github/workflows/android-tv-focus-timing.yml'
   workflow_dispatch:
 
