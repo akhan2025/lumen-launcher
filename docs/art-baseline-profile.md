@@ -1,6 +1,6 @@
 # Lumen's app-owned ART Baseline Profile (issue #40)
 
-**Isolated generator experiment + evidence gate — no validated generated profile or performance claim yet.**
+**Isolated generator and a verified app-owned source candidate; packaging and performance acceptance are separate gates.**
 The release build already contains dependency profiles from AndroidX. Merely
 finding `assets/dexopt/baseline.prof` in an APK does not prove Lumen's critical
 paths are covered. Our existing comparative benchmark force-compiles both APKs
@@ -123,22 +123,45 @@ candidate artifact automatically.
 
 ## Actual packaged-profile acceptance
 
-Build two fresh archived copies of the **same source** and same dependencies,
-fixture, toolchain, minifier and test key. Both builds must have existing
-dependency baseline profiles; the candidate alone adds the generated app file.
-Preserve the source profile SHA and the R8 mapping for each build temporarily.
-The optimization itself is shipped only in a normal build without fixture.
+The first generated candidate comes from [run 51458749277](https://github.com/akhan2025/lumen-launcher/actions/runs/51458749277)
+at source revision `187e1f64042f16a52c42e07abd03029900b5eb4c`. The
+downloaded artifact's SHA-256, its source SHA, exact rule bytes and journey
+coverage were independently checked before placing its source at
+`app/src/main/baseline-prof.txt`. See
+[`profile_provenance.json`](../scripts/profile/profile_provenance.json) for
+the immutable generation evidence: 1,973 rules (239,890 bytes), including
+107 startup, 245 Home and 258 ambient methods. These are generation counts,
+not compiled-profile or measured-performance results.
 
-Use the official SDK `profgen` CLI if present (verify executable/version first;
-do not silently substitute a different parser or disable strict mode). For
+The [packaging workflow](../.github/workflows/android-profile-package.yml)
+builds two fresh archived copies of the **same source**, toolchain,
+dependencies and minifier, both normal unsigned releases without any
+synthetic fixture or profileable/debug flags. Both have existing dependency
+profiles; the control removes only the app profile, while the candidate
+ships it at the AGP-supported source path. The acceptance run also checks
+that all production app sources, resources and build configuration still
+match the generation revision. A future regenerated candidate should
+update provenance and re-run acceptance; do not edit the profile by hand.
+
+Each build's R8 mapping is used only with that build's own APK. The
+packaging check verifies matching binary manifests, package identity,
+normal release manifest policy, absence of fixture symbols, APK alignment
+and unsigned status. It records dependency resolution for ProfileInstaller
+without adding a runtime dependency. Only small verification evidence
+(JSON counts, sizes, hashes and source identifiers) is uploaded, never
+APKs, mappings, decoded profiles or signing material.
+
+The packaging workflow pins Android SDK command-line tools 16.0 (archive
+12266719) and verifies the official `profgen` executable and tool revision;
+it fails rather than substituting a parser or relaxing strict mode. For
 each APK, extract its `assets/dexopt/baseline.prof` locally and decode using that
 APK and its own release mapping:
 
 ```sh
 profgen dumpProfile --profile candidate.prof --apk candidate.apk \
-  --map candidate-mapping.txt --output candidate-decoded.txt
+  --map candidate-mapping.txt --strict true --output candidate-decoded.txt
 profgen dumpProfile --profile control.prof --apk control.apk \
-  --map control-mapping.txt --output control-decoded.txt
+  --map control-mapping.txt --strict true --output control-decoded.txt
 python3 scripts/profile/verify_profile.py \
   --source app/src/main/baseline-prof.txt \
   --control-decoded control-decoded.txt --candidate-decoded candidate-decoded.txt \

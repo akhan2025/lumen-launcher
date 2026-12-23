@@ -1,0 +1,104 @@
+name: Android release Baseline Profile packaging
+
+# Independent from the regular build and the emulator generation workflow.
+# Builds the exact same revision twice, with only the app profile removed in
+# the control. No signing keys, emulator, ADB, installation or timing.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/src/main/baseline-prof.txt'
+      - 'scripts/profile/profile_provenance.json'
+      - 'scripts/profile/package_profile.py'
+      - 'scripts/profile/test_package_profile.py'
+      - 'scripts/profile/verify_profile.py'
+      - '.github/workflows/android-profile-package.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 12266719
+          packages: ''
+      - name: Verify host tests and official SDK decoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/profile -p 'test_*.py'
+          sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+          profgen="$(command -v profgen)"
+          test -x "$profgen"
+          grep -qx 'Pkg.Revision=16.0' "$(dirname "$profgen")/../source.properties"
+          "$profgen" dumpProfile --help
+          echo 'e996d452d2645e70c01c11143ca2d3742734a28da2bf61f25c82bdc288c9e637  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+      - name: Prepare matched normal release archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          generation_sha="$(python3 -c 'import json; print(json.load(open("scripts/profile/profile_provenance.json"))["source_sha"])')"
+          [[ "$generation_sha" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$generation_sha^{commit}"
+          git merge-base --is-ancestor "$generation_sha" HEAD
+          # Verify source compatibility for the original packaging acceptance:
+          # same app, resources, dependencies and toolchain as generation.
+          git diff --exit-code "$generation_sha" HEAD -- app/src/main app/build.gradle.kts build.gradle.kts settings.gradle.kts gradle.properties gradle gradlew ':!app/src/main/baseline-prof.txt'
+          base="$RUNNER_TEMP/lumen-profile-package"
+          mkdir "$base" "$base/control" "$base/candidate"
+          git archive HEAD | tar -xf - -C "$base/control"
+          git archive HEAD | tar -xf - -C "$base/candidate"
+          cmp "$base/control/app/src/main/baseline-prof.txt" "$base/candidate/app/src/main/baseline-prof.txt"
+          rm "$base/control/app/src/main/baseline-prof.txt"
+          test ! -e "$base/control/app/src/main/generated/baselineProfiles"
+      - name: Assemble and check paired unsigned optimized releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/lumen-profile-package"
+          for arm in control candidate; do
+            (
+              cd "$base/$arm"
+              ./gradlew --no-daemon --no-build-cache :app:assembleRelease
+              apk=app/build/outputs/apk/release/app-release-unsigned.apk
+              test -s "$apk"
+              "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$apk"
+              if "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$apk"; then
+                echo 'Unexpected signed release'; exit 1
+              fi
+              ./gradlew --no-daemon :app:dependencyInsight --configuration releaseRuntimeClasspath --dependency androidx.profileinstaller:profileinstaller
+            )
+          done
+      - name: Strictly decode APK profiles and compare source coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/lumen-profile-package"
+          python3 scripts/profile/package_profile.py \
+            --control "$base/control" --candidate "$base/candidate" \
+            --provenance scripts/profile/profile_provenance.json \
+            --profgen "$(command -v profgen)" --source-sha "$(git rev-parse HEAD)" \
+            --output "$base/evidence.json"
+      - name: Upload only bounded compiled-profile evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lumen-profile-packaging-evidence
+          path: ${{ runner.temp }}/lumen-profile-package/evidence.json
+          if-no-files-found: error
+          retention-days: 7
