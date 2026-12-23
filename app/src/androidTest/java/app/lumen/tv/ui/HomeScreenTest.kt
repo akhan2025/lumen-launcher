@@ -541,6 +541,11 @@ class HomeScreenTest {
         tile("Gamma").assertIsFocused()
         tile("Gamma").performSemanticsAction(SemanticsActions.OnLongClick)
         ui.onNodeWithText("Remove from Favorites").performSemanticsAction(SemanticsActions.OnClick)
+        // The separate menu window may finish dismissing after Compose is idle.
+        // Assert focus restoration only after Android returns focus to Home.
+        ui.waitUntil(timeoutMillis = 2_000) {
+            ui.onAllNodes(hasContentDescription("Alpha") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+        }
         tile("Alpha").assertIsFocused()
         assertEquals(listOf("favorite:c:true", "favorite:c:false"), calls)
     }

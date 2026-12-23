@@ -64,6 +64,7 @@ internal fun AmbientLibraryPanel(
     openCaption: () -> Unit,
     close: () -> Unit,
     openExhibitions: (() -> Unit)? = null,
+    openSchedule: (() -> Unit)? = null,
 ) {
     val cards = remember(pack) {
         AmbientCategory.values().associateWith { CollectionCard(it, ambientPhotos(pack, it)) }
@@ -78,7 +79,9 @@ internal fun AmbientLibraryPanel(
         val fineArt = cards.getValue(AmbientCategory.FineArt).key
         val controlKeys = listOf("playback", "duration", "framing", "caption", "back")
         val exhibitionsKey = "personal-exhibitions".takeIf { openExhibitions != null }
-        val keys = listOf(all, landscapes, wildlife, cities, fineArt) + controlKeys + listOfNotNull(exhibitionsKey)
+        val scheduleKey = "schedule".takeIf { openSchedule != null }
+        val headerKey = exhibitionsKey ?: scheduleKey
+        val keys = listOf(all, landscapes, wildlife, cities, fineArt) + controlKeys + listOfNotNull(exhibitionsKey, scheduleKey)
         val requesters = remember(keys) { keys.associateWith { FocusRequester() } }
         // Geometry and navigation are explicitly paired. Left/Right never
         // scroll the screen, and vertical motion has a deterministic target.
@@ -87,10 +90,11 @@ internal fun AmbientLibraryPanel(
         val nav = remember(keys) {
             val result = mutableMapOf<String, List<String?>>()
             // Direction order: [left, right, up, down].
-            result[all] = listOf(null, landscapes, exhibitionsKey, "playback")
-            result[landscapes] = listOf(all, wildlife, exhibitionsKey, cities)
-            result[wildlife] = listOf(landscapes, null, exhibitionsKey, fineArt)
-            if (exhibitionsKey != null) result[exhibitionsKey] = listOf(null, null, null, wildlife)
+            result[all] = listOf(null, landscapes, headerKey, "playback")
+            result[landscapes] = listOf(all, wildlife, headerKey, cities)
+            result[wildlife] = listOf(landscapes, null, headerKey, fineArt)
+            if (exhibitionsKey != null) result[exhibitionsKey] = listOf(null, scheduleKey, null, wildlife)
+            if (scheduleKey != null) result[scheduleKey] = listOf(exhibitionsKey, null, null, wildlife)
             result[cities] = listOf(all, fineArt, landscapes, "framing")
             result[fineArt] = listOf(cities, null, wildlife, "caption")
             val above = listOf(all, all, cities, fineArt, fineArt)
@@ -172,14 +176,24 @@ internal fun AmbientLibraryPanel(
                         Text("Choose a collection to begin", color = ExhibitionPaper.copy(alpha = .64f),
                             fontSize = if (compact) 12.sp else 15.sp, maxLines = 1)
                     }
-                    if (openExhibitions != null && exhibitionsKey != null) {
-                        ExhibitionControl("My exhibitions", null,
-                            Modifier.width(if (compact) 144.dp else 168.dp)
-                                .height(if (compact) 38.dp else 46.dp).then(target(exhibitionsKey)),
-                            compact, openExhibitions, { focused(exhibitionsKey) })
-                    } else {
-                        Text("Local library", color = ExhibitionGold, fontSize = if (compact) 12.sp else 15.sp,
-                            maxLines = 1)
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (openExhibitions != null && exhibitionsKey != null) {
+                            ExhibitionControl("My exhibitions", null,
+                                Modifier.width(if (compact) 132.dp else 168.dp)
+                                    .height(if (compact) 38.dp else 46.dp).then(target(exhibitionsKey)),
+                                compact, openExhibitions, { focused(exhibitionsKey) })
+                        }
+                        if (openSchedule != null && scheduleKey != null) {
+                            ExhibitionControl("Schedule", if (preferences.schedule.enabled) "On" else "Off",
+                                Modifier.width(if (compact) 100.dp else 120.dp)
+                                    .height(if (compact) 38.dp else 46.dp).then(target(scheduleKey)),
+                                compact, openSchedule, { focused(scheduleKey) })
+                        }
+                        if (headerKey == null) {
+                            Text("Local library", color = ExhibitionGold, fontSize = if (compact) 12.sp else 15.sp,
+                                maxLines = 1)
+                        }
                     }
                 }
                 Spacer(Modifier.height(gap))

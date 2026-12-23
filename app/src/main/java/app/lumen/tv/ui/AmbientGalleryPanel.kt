@@ -40,6 +40,7 @@ import app.lumen.tv.domain.AmbientCaption
 import app.lumen.tv.domain.AmbientFraming
 import app.lumen.tv.domain.AmbientOrder
 import app.lumen.tv.domain.AmbientInterval
+import app.lumen.tv.domain.IdleDismissKey
 import app.lumen.tv.domain.WallpaperChoice
 import kotlinx.coroutines.delay
 
@@ -57,12 +58,14 @@ internal fun AmbientGalleryPanel(
     caption: AmbientCaption,
     exitLabel: String,
     exhibitionTitle: String? = null,
+    idleMode: Boolean = false,
+    initialPhoto: (() -> AmbientPhoto?)? = null,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     var session by remember(start, photos, order) { mutableStateOf(AmbientGallerySession.create(photos, start, order)) }
     // Keep just the last good frame until the requested photo has decoded.
-    var displayed by remember(start, photos, order) { mutableStateOf<AmbientPhoto?>(null) }
+    var displayed by remember(start, photos, order) { mutableStateOf(initialPhoto?.invoke()?.takeIf { it.choice.id == start.id }) }
     val desired = session.current
     LaunchedEffect(context, start, photos, order, desired) {
         val requested = desired
@@ -90,6 +93,9 @@ internal fun AmbientGalleryPanel(
         var chrome by remember { mutableStateOf(AmbientChromeVisibility()) }
         var interaction by remember { mutableIntStateOf(0) }
         var centerDown by remember { mutableStateOf(false) }
+        val dismissKey = remember { IdleDismissKey() }
+        var idleForegroundSeen by remember { mutableStateOf(false) }
+        var idleStarted by remember { mutableStateOf(false) }
         val playing = session.playing
 
         LaunchedEffect(windowFocused) {
@@ -102,13 +108,18 @@ internal fun AmbientGalleryPanel(
                 }
             } else {
                 centerDown = false
+                dismissKey.clear()
             }
         }
         LaunchedEffect(foreground) {
             if (!foreground) {
                 session = session.pause()
                 centerDown = false
+                // Ignore the initial unfocused attach. Once the idle exhibit
+                // really owned the window, losing foreground ends its session.
+                if (idleMode && idleForegroundSeen) onClose()
             } else {
+                if (idleMode) idleForegroundSeen = true
                 chrome = chrome.revealAutomatically()
                 interaction++
             }
@@ -124,6 +135,17 @@ internal fun AmbientGalleryPanel(
             }
         }
         val frameReady = displayed != null
+        if (idleMode) {
+            LaunchedEffect(session.photos.isEmpty()) {
+                if (session.photos.isEmpty()) onClose()
+            }
+            LaunchedEffect(foreground, frameReady) {
+                if (foreground && frameReady && !idleStarted) {
+                    idleStarted = true
+                    session = session.togglePlay()
+                }
+            }
+        }
         LaunchedEffect(frameReady) {
             // Reveal once when the first frame arrives (even after a slow
             // load), not on every automatically rotated photo.
@@ -143,6 +165,12 @@ internal fun AmbientGalleryPanel(
                 .testTag("ambient-surface")
                 .semantics { stateDescription = if (playing) "Rotation playing" else "Rotation paused" }
                 .onPreviewKeyEvent { event ->
+                    if (idleMode && ordinaryIdleKey(event.nativeKeyEvent.keyCode)) {
+                        val code = event.nativeKeyEvent.keyCode
+                        if (event.type == KeyEventType.KeyDown) dismissKey.down(code)
+                        else if (event.type == KeyEventType.KeyUp && dismissKey.up(code)) onClose()
+                        return@onPreviewKeyEvent true
+                    }
                     val center = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                     when {
                         center -> {
@@ -210,7 +238,7 @@ internal fun AmbientGalleryPanel(
                         else if (order == AmbientOrder.Ordered) "$frameIndex / $photoCount" else "$photoCount photos",
                     status = if (playing) "Playing" else "Paused",
                     order = order, canRotate = photoCount > 1, switching = frame.choice != desired,
-                    compact = compact, modifier = Modifier.align(Alignment.BottomCenter),
+                    compact = compact, idleMode = idleMode, modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
         }
@@ -232,6 +260,7 @@ private fun AmbientExhibitChrome(
     canRotate: Boolean,
     switching: Boolean,
     compact: Boolean,
+    idleMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val paper = Color(0xFFF5F0E6)
@@ -275,14 +304,31 @@ private fun AmbientExhibitChrome(
                 color = gold, fontSize = if (compact) 11.sp else 13.sp, lineHeight = if (compact) 15.sp else 17.sp,
                 maxLines = 1)
             Spacer(Modifier.height(if (compact) 5.dp else 7.dp))
-            if (canRotate) {
-                Text("←  →  Browse    OK  Play / pause", color = paper.copy(alpha = .82f),
+            if (idleMode) {
+                Text("Press a navigation key to return", color = paper.copy(alpha = .82f),
+                    fontSize = if (compact) 11.sp else 13.sp, lineHeight = if (compact) 15.sp else 17.sp,
+                    maxLines = 2)
+            } else {
+                if (canRotate) {
+                    Text("←  →  Browse    OK  Play / pause", color = paper.copy(alpha = .82f),
+                        fontSize = if (compact) 11.sp else 13.sp, lineHeight = if (compact) 15.sp else 17.sp,
+                        maxLines = 1)
+                }
+                Text("↑  ↓  Hide    Back  Exit", color = paper.copy(alpha = .82f),
                     fontSize = if (compact) 11.sp else 13.sp, lineHeight = if (compact) 15.sp else 17.sp,
                     maxLines = 1)
             }
-            Text("↑  ↓  Hide    Back  Exit", color = paper.copy(alpha = .82f),
-                fontSize = if (compact) 11.sp else 13.sp, lineHeight = if (compact) 15.sp else 17.sp,
-                maxLines = 1)
         }
     }
 }
+
+/** Deliberately exclude system keys: Home, TV input, power, volume, media and
+ * vendor shortcuts keep their normal OS behavior. This is dialog-local only. */
+private fun ordinaryIdleKey(code: Int): Boolean =
+    code in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+        code in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 ||
+        code == android.view.KeyEvent.KEYCODE_ENTER ||
+        code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ||
+        code == android.view.KeyEvent.KEYCODE_BACK ||
+        code == android.view.KeyEvent.KEYCODE_ESCAPE ||
+        code == android.view.KeyEvent.KEYCODE_MENU

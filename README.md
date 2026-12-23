@@ -10,7 +10,8 @@ A native, D-pad-first launcher for Android TV and Google TV. Built in Kotlin wit
 - Three selectable Home layouts that use the same local data, preferences and remote controls.
 - Up Next from the system Watch Next provider, with progress, time remaining and details where published. Press OK to resume; hold OK for details.
 - HDMI shortcuts, system settings shortcuts, local device information, and a persistent clock.
-- An editorial wallpaper masthead, browsable local Scenes, optional idle rotation, and a full-screen Ambient Gallery for your private photo pack.
+- An editorial wallpaper masthead, browsable local Scenes, and optional wallpaper rotation.
+- [Ambient Gallery](docs/wallpapers.md#ambient-gallery) with full-screen photography and fine-art exhibitions, personal collections, local-time schedules, and [opt-in idle playback](docs/ambient-idle.md) within Lumen Home.
 - Optional narrow Home redirect for the tested Sony firmware where selecting a native replacement Home is not sufficient.
 
 It does **not** provide a streaming service, fetch catalog recommendations, collect analytics, require an account, or operate a backend. It cannot guarantee that every streaming app publishes Watch Next data or supports resuming a title.
