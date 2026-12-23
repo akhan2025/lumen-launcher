@@ -127,7 +127,9 @@ HWUI frames, not input events; percentiles are not pooled across runs.
 
 The comparative workflow defaults to the merged optimized-layout source commit
 `61f4dba6665ee6f83652134cce009fd83d838c18`, running Gallery, Cinema and
-Essential **on both revisions**. Manual workflow dispatch can still select
+Essential **on both revisions**. Manual workflow dispatch can select the validated personal-exhibition base
+(`ambient-base`, `d9dba54`) for testing Home overhead with idle and schedule
+features left at their default Off settings. It can still select
 `approved` (`1dda2536cd16fcd4477514e07f95255b3a9421fd`) or the original
 `legacy` main comparison. Matched layout groups run adjacent, alternating
 which APK goes first per layout. Each group is reinstalled, cleared and ART
