@@ -9,6 +9,7 @@ import math
 import re
 import statistics
 from pathlib import Path
+from run import benchmark_schedule
 
 PRESETS = ("gallery", "cinema", "essential")
 VERSIONS = ("baseline", "candidate")
@@ -67,12 +68,18 @@ def workload(record, kind):
     require(record["status"] == "complete", "workload not complete")
     samples = record["samples"]
     require(isinstance(samples, list) and len(samples) == REPS, "missing/partial workload samples")
-    p95, pss, draws = [], [], []
+    p95, pss, draws, frame_counts, jank_counts, jank_rates = [], [], [], [], [], []
     for run in samples:
         value, memory = run["p95_ms"], run["pss_kib_after"]
         require(positive(value) and positive(memory), "invalid p95/PSS sample")
         p95.append(value)
         pss.append(memory)
+        frames, janky = run["frames"], run["janky"]
+        require(type(frames) is int and frames > 0 and type(janky) is int and 0 <= janky <= frames,
+                "invalid frame/jank count")
+        frame_counts.append(frames)
+        jank_counts.append(janky)
+        jank_rates.append(100 * janky / frames)
         if kind == "wallpaper_timing":
             seen = run["wallpaper_draws"]
             require(isinstance(seen, list) and len(seen) == CHANGES,
@@ -89,7 +96,16 @@ def workload(record, kind):
     require(all(same_number(record[key], val) for key, val in
                 (("median_run_p95_ms", median), ("min_run_p95_ms", min(p95)), ("max_run_p95_ms", max(p95)))),
             "p95 summary inconsistent with samples")
-    result = {"p95_ms": median, "pss_kib": statistics.median(pss), "pss_samples": pss}
+    total_frames, total_jank = sum(frame_counts), sum(jank_counts)
+    total_rate = round(100 * total_jank / total_frames, 2)
+    require(type(record["frames"]) is int and record["frames"] == total_frames and
+            type(record["janky"]) is int and record["janky"] == total_jank and
+            type(record["jank_pct"]) in (int, float) and
+            math.isclose(record["jank_pct"], total_rate, abs_tol=1e-7),
+            "jank summary inconsistent with samples")
+    result = {"p95_ms": median, "pss_kib": statistics.median(pss), "pss_samples": pss,
+              "p95_samples": p95, "jank_pct": total_rate, "jank_rates": jank_rates,
+              "frames": total_frames, "janky": total_jank}
     if kind == "wallpaper_timing":
         require(type(record["wallpaper_draws_expected"]) is int and
                 type(record["wallpaper_draws_observed"]) is int and
@@ -99,8 +115,22 @@ def workload(record, kind):
         require(same_number(record["median_request_to_first_draw_ms"], draw_median) and
                 same_number(record["max_request_to_first_draw_ms"], max(draws)),
                 "wallpaper draw summary inconsistent")
-        result.update(draw_count=len(draws), request_to_first_draw_ms=draw_median)
+        result.update(draw_count=len(draws), request_to_first_draw_ms=draw_median,
+                      draw_samples=draws)
     return result
+
+
+def sample_range(samples):
+    return {"n": len(samples), "median": statistics.median(samples),
+            "min": min(samples), "max": max(samples)}
+
+
+def range_relation(base, candidate):
+    if candidate["max"] < base["min"]:
+        return "candidate_range_lower"
+    if candidate["min"] > base["max"]:
+        return "candidate_range_higher"
+    return "overlaps"
 
 
 def compare(data, baseline_sha, candidate_sha):
@@ -111,6 +141,13 @@ def compare(data, baseline_sha, candidate_sha):
             "report revision identity does not match expected SHAs")
     issues, advisory, deltas, focus, draws = [], [], {}, {}, {}
     values = {version: {} for version in VERSIONS}
+    ranges = {version: {} for version in VERSIONS}
+    jank = {version: {} for version in VERSIONS}
+
+    def add(version, key, value, samples=None):
+        values[version][key] = value
+        if samples is not None:
+            ranges[version][key] = sample_range(samples)
 
     def check(path, action):
         try:
@@ -127,10 +164,11 @@ def compare(data, baseline_sha, candidate_sha):
     if not isinstance(metadata, dict) or any(type(metadata.get(k)) is not type(v) or metadata[k] != v
                                               for k, v in WORKLOAD.items()):
         issues.append("workload: expected matched key/fixture counts and separate observer-free frame runs")
-    expected_order = [{"version": version, "preset": preset} for preset, order in
-                      zip(PRESETS, (VERSIONS, VERSIONS[::-1], VERSIONS)) for version in order]
-    if data.get("layout_run_order") != expected_order:
-        issues.append("layout_run_order: expected all three adjacent baseline/candidate layout pairs")
+    matched_order = next((order for order in ("forward", "reverse")
+        if data.get("layout_run_order") == [{"version": v, "preset": p}
+            for v, p in benchmark_schedule(True, order)]), None)
+    if matched_order is None or data.get("pair_order", matched_order) != matched_order:
+        issues.append("layout_run_order: expected all three adjacent baseline/candidate layout pairs with matching order")
 
     def compile_success(record):
         require(record["art_compile"] == "Success", "ART compile not confirmed")
@@ -142,7 +180,7 @@ def compare(data, baseline_sha, candidate_sha):
         compiled = check(version + ".art_compile", lambda: compile_success(current()))
         main = check(version + ".main_cold_start", lambda: startup(current()["main_cold_start"]))
         if compiled and main is not None:
-            values[version]["main_cold_start_ms"] = main
+            add(version, "main_cold_start_ms", main, current()["main_cold_start"]["samples_ms"])
         for preset in PRESETS:
             path = f"{version}.{preset}"
 
@@ -155,7 +193,7 @@ def compare(data, baseline_sha, candidate_sha):
                 focus[path] = validated_focus
             initial = check(path + ".fixture_cold_start", lambda: startup(layout()["fixture_cold_start"]))
             if compiled and validated_focus and initial is not None:
-                values[version][f"{preset}.fixture_cold_start_ms"] = initial
+                add(version, f"{preset}.fixture_cold_start_ms", initial, layout()["fixture_cold_start"]["samples_ms"])
             completed = {}
             for kind in KINDS:
                 item = check(path + "." + kind, lambda: workload(layout()[kind], kind))
@@ -166,9 +204,13 @@ def compare(data, baseline_sha, candidate_sha):
                 completed[kind] = item
                 if not (compiled and validated_focus):
                     continue
-                for key in ("p95_ms", "pss_kib", "request_to_first_draw_ms"):
+                for key, samples_key in (("p95_ms", "p95_samples"), ("pss_kib", "pss_samples"),
+                                         ("request_to_first_draw_ms", "draw_samples")):
                     if key in item:
-                        values[version][f"{preset}.{kind}.{key}"] = item[key]
+                        add(version, f"{preset}.{kind}.{key}", item[key], item[samples_key])
+                jank[version][f"{preset}.{kind}"] = {
+                    **sample_range(item["jank_rates"]), "weighted_pct": item["jank_pct"],
+                    "frames": item["frames"], "janky": item["janky"]}
             for field, kinds in (("median_navigation_pss_mib", ("horizontal", "vertical")),
                                   ("median_workload_pss_mib", ("horizontal", "vertical", "wallpaper"))):
                 if all(kind in completed for kind in kinds):
@@ -177,7 +219,8 @@ def compare(data, baseline_sha, candidate_sha):
                     checked = check(path + "." + field, lambda: require(
                         same_number(layout()[field], median), "PSS summary inconsistent with samples") or median)
                     if checked is not None and compiled and validated_focus:
-                        values[version][f"{preset}.{field}"] = checked
+                        add(version, f"{preset}.{field}", checked,
+                            [mem / 1024 for kind in kinds for mem in completed[kind]["pss_samples"]])
 
     for key in sorted(values["baseline"].keys() & values["candidate"].keys()):
         base, candidate = (values[version][key] for version in VERSIONS)
@@ -188,13 +231,23 @@ def compare(data, baseline_sha, candidate_sha):
         if threshold is not None and delta > threshold + 1e-9:
             advisory.append({"metric": key, "change_pct": round(delta, 2), "threshold_pct": threshold})
 
+    sample_ranges = {}
+    for key in sorted(ranges["baseline"].keys() & ranges["candidate"].keys()):
+        b, c = (ranges[version][key] for version in VERSIONS)
+        sample_ranges[key] = {"baseline": b, "candidate": c, "range_relation": range_relation(b, c)}
+    jank_summary = {}
+    for key in sorted(jank["baseline"].keys() & jank["candidate"].keys()):
+        b, c = (jank[version][key] for version in VERSIONS)
+        jank_summary[key] = {"baseline": b, "candidate": c,
+                             "change_percentage_points": round(c["weighted_pct"] - b["weighted_pct"], 2)}
     return {"baseline_sha": baseline_sha, "candidate_sha": candidate_sha,
-            "status": "incomplete" if issues else "complete",
+            "status": "incomplete" if issues else "complete", "pair_order": matched_order,
             "interpretation": "Descriptive optimized emulator timings; relative regressions are advisory, not merge gates. "
                               "Request-to-first-draw observes app drawing, not physical screen presentation.",
             "thresholds_pct": {"p95": P95_THRESHOLD, "pss": PSS_THRESHOLD},
             "evidence_issues": issues, "focus": focus, "wallpaper_draws": draws,
-            "comparisons": deltas, "advisories": advisory}
+            "comparisons": deltas, "advisories": advisory, "sample_ranges": sample_ranges,
+            "jank": jank_summary, "range_interpretation": "Observed sample range overlap is descriptive, not a confidence interval or regression gate. Jank changes are weighted percentage points."}
 
 
 def main():

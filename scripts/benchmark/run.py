@@ -114,13 +114,19 @@ def parse_ui(root):
             "program_visible": any("Bench Program" in l for l in labels), "focus": focus}
 
 
-def benchmark_schedule(baseline_layouts):
+def benchmark_schedule(baseline_layouts, pair_order="forward"):
     """Adjacent within-layout pairs, alternating which APK goes first."""
+    if pair_order not in ("forward", "reverse"):
+        raise ValueError("Unknown pair order")
     if not baseline_layouts:
+        if pair_order != "forward":
+            raise ValueError("Legacy has no matched reverse schedule")
         return [("baseline", "legacy"), *[("candidate", p) for p in ("gallery", "cinema", "essential")]]
-    return [("baseline", "gallery"), ("candidate", "gallery"),
-            ("candidate", "cinema"), ("baseline", "cinema"),
-            ("baseline", "essential"), ("candidate", "essential")]
+    pairs = [("baseline", "candidate"), ("candidate", "baseline"), ("baseline", "candidate")]
+    if pair_order == "reverse":
+        pairs = [order[::-1] for order in pairs]
+    return [(version, preset) for preset, order in zip(("gallery", "cinema", "essential"), pairs)
+            for version in order]
 
 def summarize(samples):
     frames = sum(s["frames"] for s in samples)
@@ -308,7 +314,18 @@ def main():
     p.add_argument("--baseline-wallpaper-observer", action="store_true")
     p.add_argument("--candidate-sha", required=True)
     p.add_argument("--output", required=True, type=Path)
+    p.add_argument("--pair-order", choices=("forward", "reverse"), default="forward")
+    p.add_argument("--renderer", choices=("swiftshader_indirect",), help="Declared emulator launch renderer")
+    p.add_argument("--run-id", help="CI run identifier (not a device identifier)")
+    p.add_argument("--run-attempt", type=int, help="CI run attempt")
     a = p.parse_args()
+    try:
+        schedule = benchmark_schedule(a.baseline_layouts, a.pair_order)
+    except ValueError as exc:
+        p.error(str(exc))
+    if (a.run_id is None) != (a.run_attempt is None) or (a.run_id is not None and
+            (not re.fullmatch(r"[0-9]+", a.run_id) or a.run_attempt < 1)):
+        p.error("CI run ID and positive attempt must be supplied together")
     b = Bench(a.serial, a.avd)
     b.shell("settings", "put", "system", "screen_off_timeout", "1800000")
     report = {"baseline_sha": a.baseline_sha, "candidate_sha": a.candidate_sha,
@@ -324,7 +341,11 @@ def main():
         a.output.write_text(json.dumps(report, indent=2) + "\n")
     apks = {"baseline": a.baseline, "candidate": a.candidate}
     observers = {"baseline": a.baseline_wallpaper_observer, "candidate": a.candidate_wallpaper_observer}
-    schedule = benchmark_schedule(a.baseline_layouts)
+    report["pair_order"] = a.pair_order
+    if a.renderer is not None:
+        report["device"]["declared_renderer"] = a.renderer
+    if a.run_id is not None:
+        report["execution"] = {"run_id": a.run_id, "attempt": a.run_attempt}
     report["layout_run_order"] = [{"version": name, "preset": preset} for name, preset in schedule]
     report["workload"]["wallpaper_frame_runs_use_draw_observer"] = False
     report["workload"]["wallpaper_timing_runs_separate"] = True
