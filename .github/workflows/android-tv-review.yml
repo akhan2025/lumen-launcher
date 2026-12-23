@@ -9,6 +9,12 @@ on:
       - 'scripts/benchmark/ambient_report.py'
       - '.github/workflows/android-tv-review.yml'
   workflow_dispatch:
+    inputs:
+      review_scope:
+        description: Full native gate or quick ambient preference regression
+        type: choice
+        options: [full, ambient-store]
+        default: full
 
 permissions:
   contents: read
@@ -17,6 +23,8 @@ jobs:
   tv-runtime:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    env:
+      REVIEW_SCOPE: ${{ inputs.review_scope || 'full' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -88,6 +96,14 @@ jobs:
               failed=1
             fi
           }
+          # Targeted debugging is a separate result; the default full scope
+          # still requires both viewports, all screenshots and all regressions.
+          if [[ "$REVIEW_SCOPE" == ambient-store ]]; then
+            run_native_stage ambient-store -e class 'app.lumen.tv.data.AmbientIdleStoreTest,app.lumen.tv.data.AmbientScheduleStoreTest,app.lumen.tv.data.AmbientExhibitionStoreTest,app.lumen.tv.data.AmbientExhibitionCodecTest'
+            test "$failed" -eq 0
+            exit 0
+          fi
+          test "$REVIEW_SCOPE" = full
           run_native_stage review-tests -e class 'app.lumen.tv.ui.HomeScreenTest#captureNativePresetReview'
           adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens || true
           run_native_stage instrumentation

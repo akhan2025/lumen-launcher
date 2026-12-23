@@ -48,8 +48,13 @@ class AmbientIdleStoreTest {
             assertEquals("5m", raw.data.first()[key])
             store.setWallpaperRotation(WallpaperRotation.Off)
             assertEquals("5m", raw.data.first()[key])
+            val withRotationOff = previous.copy(wallpaperRotation = WallpaperRotation.Off)
+            assertEquals(withRotationOff.withAmbientEdit(AmbientPreferenceEdit.Idle(AmbientIdleDelay.FiveMinutes)),
+                store.state.first())
+            // Disabling idle must retain the *new* explicit Home rotation,
+            // not the previously observed Hourly default.
             store.editAmbient(AmbientPreferenceEdit.Idle(AmbientIdleDelay.Off))
-            assertEquals(previous, store.state.first())
+            assertEquals(withRotationOff, store.state.first())
         } finally {
             job.cancelAndJoin()
             dir.deleteRecursively()

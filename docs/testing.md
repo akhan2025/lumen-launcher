@@ -252,3 +252,10 @@ percentiles or claim hardware performance. A missing or incomplete run is
 an error, not evidence of a zero-cost operation. Inspect individual run ranges
 and process-wide memory/frame observations alongside median direction before
 accepting a performance hypothesis. No APK or real photo pack is published.
+
+
+For fast persistence debugging, manually dispatch the native review workflow
+with `review_scope=ambient-store`. It still builds the native APKs and uses a
+disposable TV emulator, but runs only the ambient preference/codec tests. The
+default `full` scope, required for full runtime acceptance, covers all tests,
+paired viewport routes, synthetic screenshots and the ambient benchmark.
