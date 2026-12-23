@@ -36,23 +36,45 @@ internal fun CollectionNamePanel(
     onSave: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    RemoteNamePanel(
+        initialName = initialName,
+        title = if (existingId == null) "New collection" else "Rename collection",
+        maxLength = MaxCollectionName,
+        previewTag = "collection-name-preview",
+        validateName = { collectionNameError(it, collections, existingId) },
+        onSave = onSave,
+        onClose = onClose,
+    )
+}
+
+/** Shared, TV-friendly text-entry surface. Domain-specific validation remains
+ * with the caller; the keyboard invokes the latest validator at Save. */
+@Composable
+internal fun RemoteNamePanel(
+    initialName: String,
+    title: String,
+    maxLength: Int,
+    previewTag: String,
+    validateName: (String) -> String?,
+    onSave: (String) -> Unit,
+    onClose: () -> Unit,
+) {
     var value by remember(initialName) { mutableStateOf(initialName) }
     var upper by remember { mutableStateOf(initialName.isEmpty()) }
     var attemptedSave by remember { mutableStateOf(false) }
-    val error = collectionNameError(value, collections, existingId)
-    val currentCollections by rememberUpdatedState(collections)
-    val currentExistingId by rememberUpdatedState(existingId)
+    val error = validateName(value)
+    val currentValidateName by rememberUpdatedState(validateName)
     val currentOnSave by rememberUpdatedState(onSave)
     fun append(character: String) {
-        if (value.length + character.length <= MaxCollectionName) value += character
+        if (value.length + character.length <= maxLength) value += character
     }
     fun submit() {
         attemptedSave = true
         // The remote key may outlive the composition that first supplied
-        // its click lambda. Validate the current buffer and collection list
-        // at activation (not the error captured when the key was composed).
+        // its click lambda. Validate the current buffer against the latest
+        // domain data at activation (not the previously composed error).
         val name = value.trim()
-        if (collectionNameError(name, currentCollections, currentExistingId) == null) {
+        if (currentValidateName(name) == null) {
             currentOnSave(name)
         }
     }
@@ -76,14 +98,14 @@ internal fun CollectionNamePanel(
                     },
                 verticalArrangement = Arrangement.spacedBy(gap),
             ) {
-                Text(if (existingId == null) "New collection" else "Rename collection",
+                Text(title,
                     color = Color.White, style = MaterialTheme.typography.headlineLarge,
                     fontSize = if (compact) 21.sp else 27.sp, maxLines = 1)
                 Row(Modifier.fillMaxWidth().height(if (compact) 35.dp else 46.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(value.ifBlank { "Type a name" }, Modifier.weight(1f).testTag("collection-name-preview"),
+                    Text(value.ifBlank { "Type a name" }, Modifier.weight(1f).testTag(previewTag),
                         color = if (value.isBlank()) Muted else Color.White, fontSize = 21.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${value.length}/$MaxCollectionName", color = Muted, fontSize = 12.sp)
+                    Text("${value.length}/$maxLength", color = Muted, fontSize = 12.sp)
                 }
                 // Reserve the status line so validation cannot move the keyboard or focus.
                 Text(if (attemptedSave && error != null) error else "Choose characters with the remote, then Save.",
