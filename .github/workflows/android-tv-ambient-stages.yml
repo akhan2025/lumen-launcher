@@ -1,0 +1,101 @@
+name: Android TV ambient stage evidence
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/ambient-stages/**'
+      - '.github/workflows/android-tv-ambient-stages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ambient-stages:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Verify Gradle wrapper
+        run: echo 'e996d452d2645e70c01c11143ca2d3742734a28da2bf61f25c82bdc288c9e637  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 12266719
+          packages: ''
+      - name: Host tests and Android SDK
+        run: |
+          python3 -m unittest discover -s scripts/ambient-stages -p 'test_*.py'
+          sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'platform-tools' 'emulator' 'system-images;android-34;android-tv;x86'
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Patch a synthetic source archive, not the checkout
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/lumen-ambient-stages-archive"
+          mkdir "$archive"
+          git archive HEAD | tar -x -C "$archive"
+          python3 scripts/ambient-stages/ambient_stages.py patch "$archive"
+          (cd "$archive" && ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest)
+      - name: Boot dedicated emulator and record native evidence
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ambient-stage-evidence
+          serial=emulator-5560
+          archive="$RUNNER_TEMP/lumen-ambient-stages-archive"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/lumen-ambient-stages-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          adb keygen "$ANDROID_USER_HOME/adbkey"
+          export ADB_VENDOR_KEYS="$ANDROID_USER_HOME/adbkey"
+          adb kill-server || true
+          adb start-server
+          test -z "$(adb devices | awk 'NR>1 && NF {print $1, $2}')"
+          echo no | avdmanager create avd -n lumen-ambient-stages -k 'system-images;android-34;android-tv;x86' --device tv_1080p -p "$ANDROID_AVD_HOME/lumen-ambient-stages.avd"
+          test -f "$ANDROID_AVD_HOME/lumen-ambient-stages.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx lumen-ambient-stages
+          "$ANDROID_HOME/emulator/emulator" -avd lumen-ambient-stages -port 5560 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 >"$RUNNER_TEMP/lumen-ambient-stages-emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..48}; do
+            kill -0 "$pid" 2>/dev/null || exit 1
+            if adb -s "$serial" get-state 2>/dev/null | grep -qx device; then break; fi
+            sleep 5
+          done
+          test "$(adb devices | awk 'NR>1 && NF {print $1, $2}')" = "$serial device"
+          timeout 300 bash -c 'until [[ $(adb -s emulator-5560 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 5; done'
+          adb -s "$serial" emu avd name | tr -d '\r' | grep -Fx lumen-ambient-stages
+          test "$(adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r')" = 1 || test "$(adb -s "$serial" shell getprop ro.boot.qemu | tr -d '\r')" = 1
+          test "$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" = 34
+          test "$(adb -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')" = x86
+          adb -s "$serial" shell wm size 1920x1080
+          adb -s "$serial" shell wm density 320
+          adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          adb -s "$serial" install -r "$archive/app/build/outputs/apk/debug/app-debug.apk"
+          adb -s "$serial" install -r "$archive/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          adb -s "$serial" logcat -c
+          adb -s "$serial" shell am instrument -w -r -e lumenAmbientBenchmark true -e class 'app.lumen.tv.ui.AmbientBenchmarkTest#measureSyntheticCatalogNavigationAndTransitions' app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/lumen-ambient-stages-tests.txt"
+          grep -Eq '^OK \(1 test\)' "$RUNNER_TEMP/lumen-ambient-stages-tests.txt"
+          adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-ambient-benchmark/summary.json "$RUNNER_TEMP/lumen-ambient-stages-raw.json"
+          python3 scripts/benchmark/ambient_report.py "$RUNNER_TEMP/lumen-ambient-stages-raw.json" >ambient-stage-evidence/native-summary.json
+          adb -s "$serial" logcat -d -v brief -s LumenAmbientStages:I '*:S' >"$RUNNER_TEMP/lumen-ambient-stages.log"
+          python3 scripts/ambient-stages/ambient_stages.py report "$RUNNER_TEMP/lumen-ambient-stages.log" "$(git rev-parse HEAD)" ambient-stage-evidence/stages.json
+      - name: Upload synthetic summaries only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lumen-ambient-stage-evidence
+          path: ambient-stage-evidence/
+          if-no-files-found: warn
+          retention-days: 14
