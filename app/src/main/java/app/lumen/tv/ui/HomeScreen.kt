@@ -38,11 +38,14 @@ import app.lumen.tv.HomeActions
 import app.lumen.tv.HomeEvent
 import app.lumen.tv.LaunchKind
 import app.lumen.tv.domain.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.lumen.tv.data.WallpaperFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
 
 private sealed class Panel {
@@ -51,6 +54,8 @@ private sealed class Panel {
     data class Collections(val fromGrid: Boolean = false, val initialCollectionId: String? = null) : Panel()
     data class ProgramDetails(val id: Long) : Panel()
     data class Ambient(val start: WallpaperChoice? = null) : Panel()
+    data class Idle(val ready: IdleAmbientReady, val preferences: AmbientPreferences) : Panel()
+    object IdleSettings : Panel()
     object Preset : Panel()
     object EmptyWatchNext : Panel()
     object Settings : Panel()
@@ -105,7 +110,7 @@ fun HomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
 }
 
 @Composable
-private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeResetToken: Int) {
+private fun PresetHomeScreen(state: HomeUiState, delegate: HomeActions, homeResetToken: Int) {
     val preset = state.prefs.homePreset
     var focused by remember { mutableStateOf<FocusTarget>(initialHomeFocus(state)) }
     var actualFocus by remember { mutableStateOf<FocusTarget?>(null) }
@@ -113,8 +118,25 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
     var followFirstApp by remember(homeResetToken) { mutableStateOf(true) }
     val rowHistory = remember { mutableMapOf<HomeSection, FocusTarget>() }
     val lastInteractionAtMillis = remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val idleSignal = remember { mutableLongStateOf(0L) }
+    val heldHomeKeys = remember { mutableSetOf<Int>() }
+    var launchPending by remember { mutableStateOf(false) }
+    val idleEnabled by rememberUpdatedState(state.prefs.ambient.idle != AmbientIdleDelay.Off)
+    // All Home launch sites (including shelf cards and settings) use the
+    // same action delegate. A pending launch suspends the inactivity epoch
+    // even if the launching activity has not taken window focus yet.
+    val actions = remember(delegate) {
+        object : HomeActions by delegate {
+            private fun starting() { if (idleEnabled) { launchPending = true; idleSignal.longValue++ } }
+            override fun launchApp(tile: AppTile) { starting(); delegate.launchApp(tile) }
+            override fun launchProgram(item: WatchNextItem) { starting(); delegate.launchProgram(item) }
+            override fun launchHdmi(input: HdmiInput) { starting(); delegate.launchHdmi(input) }
+            override fun openDeviceSettings(control: DeviceControl) { starting(); delegate.openDeviceSettings(control) }
+        }
+    }
     var suppressSelect by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf<Panel?>(null) }
+    var settingsFocus by remember { mutableStateOf<String?>(null) }
     var restore by remember { mutableStateOf<FocusTarget?>(null) }
     // Focus transitions during a pending layout are not recovery failures and
     // must never cancel/restart its scroll animation.
@@ -220,13 +242,16 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
 
     fun openPanel(next: Panel) {
         followFirstApp = false
+        if (next == Panel.Settings) settingsFocus = null
         panel = next
     }
 
     fun dismiss() {
         // Gallery can remain open for minutes without Home key events.
         // Give Home wallpaper rotation a fresh idle window on return.
-        if (panel is Panel.Ambient) lastInteractionAtMillis.longValue = SystemClock.elapsedRealtime()
+        if (panel is Panel.Ambient || panel is Panel.Idle)
+            lastInteractionAtMillis.longValue = SystemClock.elapsedRealtime()
+        if (idleEnabled) idleSignal.longValue++
         panel = null
         restore = recoverFocus(focused)
     }
@@ -234,6 +259,7 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
         when (val current = panel) {
             Panel.Wallpaper -> if (focused == FocusTarget.QuickWallpaper || focused == FocusTarget.ScenePicker) dismiss() else panel = Panel.Settings
             Panel.HiddenApps, Panel.Rotation, Panel.Preset, Panel.DeviceControls -> panel = Panel.Settings
+            Panel.IdleSettings -> { settingsFocus = "idle-gallery"; panel = Panel.Settings }
             Panel.DeviceInfo -> panel = Panel.DeviceControls
             is Panel.Collections -> when {
                 current.initialCollectionId != null -> dismiss()
@@ -259,9 +285,16 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
                 ?.let { FocusTarget.App(it.id) } ?: FocusTarget.AllApps
         }
     }
-    BackHandler { if (panel != null) closePanel() }
+    BackHandler {
+        if (idleEnabled) idleSignal.longValue++
+        if (panel != null) closePanel()
+    }
     LaunchedEffect(actions) {
         actions.events.collect { event ->
+            if (event is HomeEvent.LaunchResult && launchPending) {
+                launchPending = false
+                idleSignal.longValue++
+            }
             val message = when (event) {
                 is HomeEvent.LaunchResult -> if (event.successful) null else if (event.kind == LaunchKind.DeviceSettings)
                     "This settings page is unavailable. Try System settings." else "Unable to open this item"
@@ -277,6 +310,9 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
         rowFor(first)?.let { rowHistory[it.section] = first }
         lastInteractionAtMillis.longValue = SystemClock.elapsedRealtime()
         suppressSelect = false
+        launchPending = false
+        heldHomeKeys.clear()
+        if (idleEnabled) idleSignal.longValue++
     }
     LaunchedEffect(targetList) {
         if (panel == null) {
@@ -372,6 +408,61 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
         }
     }
 
+    val idleMode = state.prefs.ambient.idle
+    if (panel is Panel.Idle) {
+        LaunchedEffect(state.prefs, panel) {
+            val idle = panel as? Panel.Idle
+            if (idle != null && idle.preferences != state.prefs.ambient) dismiss()
+        }
+    }
+    // Disabled Home incurs no extra focus/lifecycle observation, timers,
+    // or image scans. Observe input tokens in the coroutine, never layout.
+    if (idleMode != AmbientIdleDelay.Off) {
+        val idleTiming = LocalAmbientIdleTiming.current
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+        val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+        val idleEligibility = AmbientIdleEligibility(
+            loaded = state.loaded, resumed = resumed, windowFocused = windowFocused,
+            homeVisible = panel == null, focusSettled = restore == null && actualFocus == focused,
+            launchPending = launchPending,
+        )
+        val latestState by rememberUpdatedState(state)
+        val latestHomeReset by rememberUpdatedState(homeResetToken)
+        LaunchedEffect(resumed, windowFocused) {
+            if (!resumed || !windowFocused) {
+                heldHomeKeys.clear()
+                idleSignal.longValue++
+                launchPending = false
+                if (!resumed && panel is Panel.Idle) dismiss()
+            }
+        }
+        LaunchedEffect(idleEligibility, state.prefs, homeResetToken, idleTiming) {
+            if (!idleEligibility.permits) return@LaunchedEffect
+            val epoch = AmbientIdleEpoch(idleTiming.nowMillis)
+            epoch.configure(idleMode, idleEligibility)
+            snapshotFlow { idleSignal.longValue }.collectLatest { token ->
+                epoch.reset()
+                fun stillCurrent(): Boolean = idleSignal.longValue == token &&
+                    latestHomeReset == homeResetToken && latestState.loaded && latestState.prefs == state.prefs &&
+                    windowInfo.isWindowFocused && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                    panel == null && restore == null && actualFocus == focused && !launchPending && heldHomeKeys.isEmpty()
+                while (true) {
+                    val remaining = epoch.remainingMillis() ?: return@collectLatest
+                    if (remaining == 0L) break
+                    idleTiming.awaitMillis(remaining)
+                }
+                if (!stillCurrent() || !epoch.claimAttempt()) return@collectLatest
+                val ready = prepareIdleAmbient(galleryContext, state.prefs.ambient)
+                if (ready != null && stillCurrent()) {
+                    openPanel(Panel.Idle(ready, state.prefs.ambient))
+                }
+                // No retry while this idle epoch is unchanged, including an
+                // empty or unreadable catalog. Input starts a new one.
+            }
+        }
+    }
+
     val allowOnlineArtwork = state.loaded && state.prefs.onlineArtwork
     val wallpaperState = rememberWallpaper(
         state.prefs.wallpaper.takeIf { state.loaded },
@@ -439,6 +530,15 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
     val navigation = Modifier.onPreviewKeyEvent { event ->
         if (event.type == KeyEventType.KeyDown) lastInteractionAtMillis.longValue = SystemClock.elapsedRealtime()
         if (panel != null || !state.loaded) return@onPreviewKeyEvent false
+        if (idleMode != AmbientIdleDelay.Off) {
+            val keyCode = event.nativeKeyEvent.keyCode
+            when (event.type) {
+                KeyEventType.KeyDown -> heldHomeKeys.add(keyCode)
+                KeyEventType.KeyUp -> heldHomeKeys.remove(keyCode)
+                else -> Unit
+            }
+            idleSignal.longValue++
+        }
 
         val direction = when (event.key) {
             Key.DirectionLeft -> HomeDirection.Left
@@ -673,6 +773,18 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
             initialCollectionId = open.initialCollectionId)
         is Panel.Ambient -> AmbientExperience(open.start, state.prefs.ambient, actions::editAmbient,
             onClose = ::dismiss, onExhibitionEdit = actions::editAmbientExhibition)
+        is Panel.Idle -> IdleAmbientExperience(open.ready, open.preferences, ::dismiss)
+        Panel.IdleSettings -> ModalPanel(
+            "Idle gallery",
+            "Optional art playback only while Lumen Home is inactive. Your TV’s sleep and screensaver settings stay unchanged.",
+            AmbientIdleDelay.values().map { delay ->
+                PanelOption(delay.id, delay.label, selected = state.prefs.ambient.idle == delay) {
+                    actions.editAmbient(AmbientPreferenceEdit.Idle(delay))
+                    settingsFocus = "idle-gallery"
+                    panel = Panel.Settings
+                }
+            } + PanelOption("back", "Back", ::closePanel), ::closePanel,
+        )
         is Panel.ProgramDetails -> {
             val item = state.programs.firstOrNull { it.id == open.id }
             if (item == null) {
@@ -722,7 +834,9 @@ private fun PresetHomeScreen(state: HomeUiState, actions: HomeActions, homeReset
                     listOf(PanelOption("device-controls", "Device controls") { openPanel(Panel.DeviceControls) },
                         PanelOption("ambient-gallery", "Ambient gallery") { openPanel(Panel.Ambient()) },
                         PanelOption("collections", "App collections") { openPanel(Panel.Collections()) },
-                        PanelOption("close", "Close", ::dismiss)), ::dismiss)
+                        PanelOption("idle-gallery", "Idle gallery: ${state.prefs.ambient.idle.label}") { openPanel(Panel.IdleSettings) },
+                        PanelOption("close", "Close", ::dismiss)), ::dismiss,
+                initialFocusKey = settingsFocus)
         }
         Panel.DeviceControls -> ModalPanel(
             "Device controls", "Open your TV’s own settings. Some pages vary by manufacturer.",
