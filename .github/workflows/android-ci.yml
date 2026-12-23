@@ -31,6 +31,10 @@ jobs:
           bash scripts/tests/test-launcher.sh
       - name: Validate offline wallpaper pack tooling
         run: python3 -m unittest discover -s scripts/tests -p test_wallpaper_pack.py
+      - name: Validate ambient catalog and enrolled-device import offline
+        run: python3 -m unittest discover -s scripts/tests -p "test_ambient*.py"
+      - name: Check optional curator with synthetic fixtures
+        run: python3 -m unittest discover -s scripts/tests -p test_curated_ambient_pack.py
       - name: Check source manifest
         run: |
           python3 scripts/tests/verify_manifest.py --source-only app/src/main/AndroidManifest.xml

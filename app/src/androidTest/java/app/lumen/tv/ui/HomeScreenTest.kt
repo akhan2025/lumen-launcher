@@ -35,6 +35,13 @@ class HomeScreenTest {
     private val state = mutableStateOf(HomeUiState(listOf(alpha, beta), listOf(item), listOf(input), loaded = true))
     private val reset = mutableIntStateOf(0)
     private val calls = mutableListOf<String>()
+    private var deferHide = false
+    private var pendingHide: String? = null
+    private fun applyHide(id: String) {
+        val old = state.value
+        state.value = old.copy(apps = old.apps.filterNot { it.id == id },
+            hiddenApps = old.hiddenApps + old.apps.filter { it.id == id })
+    }
     private var deferCollectionCreate = false
     private var pendingCollectionCreate: CollectionEdit.Create? = null
     private val actions = object : HomeActions {
@@ -46,8 +53,7 @@ class HomeScreenTest {
         override fun pin(id: String) { calls += "pin" }
         override fun unpin(id: String) { calls += "unpin" }
         override fun hide(id: String) {
-            val old = state.value
-            state.value = old.copy(apps = old.apps.filterNot { it.id == id }, hiddenApps = listOf(alpha))
+            if (deferHide) pendingHide = id else applyHide(id)
         }
         override fun unhide(id: String) { calls += "unhide:" + id }
         override fun resetPins() { calls += "reset-pins" }
@@ -247,7 +253,10 @@ class HomeScreenTest {
         tile("Alpha").assertIsFocused()
         tile("Alpha").performSemanticsAction(SemanticsActions.OnLongClick)
         ui.onNodeWithText("Hide").performSemanticsAction(SemanticsActions.OnClick)
-        tile("All apps").assertIsFocused()
+        // Android's dialog dismissal returns window focus asynchronously,
+        // independently of Compose idling. Require actual regained Home focus.
+        awaitHomeFocus("All apps")
+        tile("Alpha").assertDoesNotExist()
         key(Key.DirectionUp)
         tile("Change scene").assertIsFocused()
         key(Key.DirectionUp)
@@ -257,8 +266,37 @@ class HomeScreenTest {
         ui.onNodeWithText("Alpha").performSemanticsAction(SemanticsActions.OnClick)
         ui.onNodeWithText("Reset favorites").performSemanticsAction(SemanticsActions.OnClick)
         back()
-        tile("Settings").assertIsFocused()
+        awaitHomeFocus("Settings")
         assertEquals(listOf("unhide:a", "reset-favorites"), calls)
+    }
+
+    @Test fun hideRestoresAllAppsBeforeAndAfterDelayedPreferenceUpdate() {
+        state.value = state.value.copy(apps = listOf(alpha), programs = emptyList())
+        deferHide = true
+        start()
+        tile("Alpha").assertIsFocused()
+        tile("Alpha").performSemanticsAction(SemanticsActions.OnLongClick)
+        awaitDialogFocus("Remove from Favorites")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        awaitDialogFocus("Hide")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitHomeFocus("All apps")
+        tile("Alpha").assertExists()
+
+        // HomeActions.hide writes asynchronously in production. The recovery
+        // tile must survive when the last app disappears on a later frame.
+        ui.runOnIdle {
+            assertEquals(alpha.id, pendingHide)
+            applyHide(requireNotNull(pendingHide))
+            pendingHide = null
+        }
+        tile("Alpha").assertDoesNotExist()
+        awaitHomeFocus("All apps")
+        key(Key.DirectionDown)
+        tile("Game console").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("All apps").assertIsFocused()
+        assertEquals(emptyList<String>(), calls)
     }
 
     @Test fun wallpaperSettingsCanBeNavigatedAndSelectionRestoresHomeFocus() {
@@ -778,6 +816,16 @@ class HomeScreenTest {
         }
     }
 
+    private fun awaitHomeFocus(label: String) {
+        ui.waitUntil(5_000) {
+            ui.runOnUiThread { ui.activity.hasWindowFocus() } &&
+                ui.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() &&
+                ui.onAllNodes(hasContentDescription(label) and isFocused())
+                    .fetchSemanticsNodes().isNotEmpty()
+        }
+        tile(label).assertIsFocused().assertIsDisplayed()
+    }
+
     private fun openCollectionsViaAllApps() {
         repeat(favoriteApps(state.value).size) { key(Key.DirectionRight) }
         tile("All apps").assertIsFocused()
@@ -1149,26 +1197,50 @@ class HomeScreenTest {
         // Review captures must never include someone's pre-existing photo pack.
         org.junit.Assume.assumeTrue(WallpaperChoice.values().mapNotNull { it.filePath }
             .none { File(root, it).exists() })
+        org.junit.Assume.assumeTrue(!File(root, "ambient/catalog.json").exists())
         org.junit.Assume.assumeTrue(!File(root, "wallpapers/monet.credit.txt").exists())
+        val cityPhoto = File(root, "ambient/lumen-fixture-city.jpg")
+        org.junit.Assume.assumeTrue(!cityPhoto.exists())
         val created = mutableListOf<File>()
         try {
-            listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast, WallpaperChoice.Monet).forEachIndexed { index, choice ->
-                val photo = File(root, requireNotNull(choice.filePath))
+            val legacy = listOf(WallpaperChoice.Alpine, WallpaperChoice.Coast, WallpaperChoice.Monet,
+                WallpaperChoice.Elephant).map { File(root, requireNotNull(it.filePath)) }
+            (legacy + cityPhoto).forEachIndexed { index, photo ->
                 requireNotNull(photo.parentFile).mkdirs()
                 created += photo
                 // Purpose-built software gradient for this isolated review only.
-                val bitmap = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+                // Portrait fixture tests that Fit retains side mattes
+                // while Fill explicitly crops to a full screen.
+                val width = if (index == 2) 360 else 640
+                val height = if (index == 2) 640 else 360
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 try {
-                    val colors = if (index == 0) intArrayOf(0xff183043.toInt(), 0xffd19c6a.toInt())
-                        else intArrayOf(0xff203c35.toInt(), 0xff9bb8a3.toInt())
+                    val colors = when (index) {
+                        0 -> intArrayOf(0xff183043.toInt(), 0xffd19c6a.toInt())
+                        1 -> intArrayOf(0xff164d68.toInt(), 0xffa3b7e4.toInt())
+                        2 -> intArrayOf(0xff203c35.toInt(), 0xff9bb8a3.toInt())
+                        3 -> intArrayOf(0xff68462e.toInt(), 0xffe5bf80.toInt())
+                        else -> intArrayOf(0xff3b355f.toInt(), 0xffdfa9bc.toInt())
+                    }
                     val paint = android.graphics.Paint().apply {
-                        shader = android.graphics.LinearGradient(0f, 0f, 640f, 360f, colors, null,
+                        shader = android.graphics.LinearGradient(0f, 0f, width.toFloat(), height.toFloat(), colors, null,
                             android.graphics.Shader.TileMode.CLAMP)
                     }
-                    android.graphics.Canvas(bitmap).drawRect(0f, 0f, 640f, 360f, paint)
+                    android.graphics.Canvas(bitmap).drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
                     photo.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it)) }
                 } finally { bitmap.recycle() }
             }
+            val cityCatalog = File(root, "ambient/catalog.json")
+            created += cityCatalog
+            val cityBytes = cityPhoto.readBytes()
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(cityBytes)
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            cityCatalog.writeText(org.json.JSONObject().put("version", 1).put("entries",
+                org.json.JSONArray().put(org.json.JSONObject()
+                    .put("id", "lumen-fixture-city").put("title", "Synthetic city study")
+                    .put("category", "cities").put("creator", "Fixture studio")
+                    .put("credit", "Synthetic emulator catalog fixture")
+                    .put("bytes", cityBytes.size).put("sha256", digest))).toString())
             val credit = File(root, "wallpapers/alpine.credit.txt")
             if (!credit.exists()) {
                 created += credit
@@ -1191,15 +1263,21 @@ class HomeScreenTest {
             tile("Ambient gallery").assertIsFocused()
             key(Key.DirectionCenter)
             awaitDialogFocus("All")
-            ui.onNodeWithText("3 installed photos").assertIsDisplayed()
+            ui.onNodeWithText("5 installed photos").assertIsDisplayed()
             if (credit in created) {
                 val output = File(root, "lumen-native-review").apply { mkdirs() }
-                val image = ui.onNode(isDialog()).captureToImage().asAndroidBitmap()
+                ui.waitUntil(timeoutMillis = 5_000) {
+                    listOf("all", "landscapes", "wildlife", "cities", "fine-art").all { id ->
+                        ui.onAllNodes(hasTestTag("ambient-preview:$id"), useUnmergedTree = true)
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                }
+                val image = ui.onNodeWithTag("ambient-library").captureToImage().asAndroidBitmap()
                 File(output, "08-ambient-library.png").outputStream().use {
                     check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
                 }
             }
-            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
             awaitDialogFocus("Landscapes")
             ui.onNodeWithText("2 installed photos").assertIsDisplayed()
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
@@ -1218,6 +1296,10 @@ class HomeScreenTest {
                     check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
                 }
             }
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+            ui.onNodeWithTag("ambient-chrome").assertDoesNotExist()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            awaitPhoto("Matterhorn at twilight")
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
             awaitPhoto("Cape Blanco")
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
@@ -1230,42 +1312,117 @@ class HomeScreenTest {
             awaitDialogFocus("Landscapes")
             assertEquals(AmbientCategory.Landscapes, state.value.prefs.ambient.category)
 
-            // Choose persistent playback preferences with the remote, then
-            // browse a different local category. The exhibit remains manual.
-            repeat(4) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+            // The dedicated controls rail retains each control's focus
+            // after the small preference dialog returns.
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
+            awaitDialogFocus("All")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
             awaitDialogFocus("Playback: Ordered")
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
             awaitDialogFocus("Ordered")
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
             awaitDialogFocus("Shuffle")
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
-            awaitDialogFocus("Landscapes")
-            repeat(5) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+            awaitDialogFocus("Playback: Shuffle")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
             awaitDialogFocus("Duration: 1 minute")
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
             awaitDialogFocus("1 minute")
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
             awaitDialogFocus("30 seconds")
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
-            awaitDialogFocus("Landscapes")
+            awaitDialogFocus("Duration: 30 seconds")
             if (credit in created) {
-                repeat(4) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
-                awaitDialogFocus("Playback: Shuffle")
                 val output = File(root, "lumen-native-review")
-                val image = ui.onNode(isDialog()).captureToImage().asAndroidBitmap()
+                ui.waitUntil(timeoutMillis = 5_000) {
+                    ui.onAllNodes(hasTestTag("ambient-preview:fine-art"), useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                val image = ui.onNodeWithTag("ambient-library").captureToImage().asAndroidBitmap()
                 File(output, "09-ambient-playback-controls.png").outputStream().use {
                     check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
                 }
-                dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
-                awaitDialogFocus("Fine Art")
-            } else {
-                repeat(3) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
-                awaitDialogFocus("Fine Art")
             }
-            ui.onNodeWithText("1 installed photo").assertIsDisplayed()
+
+            // Change framing and caption using only the D-pad. Fill is
+            // labelled crop, and hiding the caption retains remote hints.
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+            awaitDialogFocus("Framing: Original aspect")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Original aspect")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            awaitDialogFocus("Fill (crop)")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Framing: Fill (crop)")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+            awaitDialogFocus("Caption: Discreet")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Discreet")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            awaitDialogFocus("Hidden")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Caption: Hidden")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+            awaitDialogFocus("Fine Art")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            ui.waitUntil(timeoutMillis = 5_000) {
+                ui.onAllNodes(hasTestTag("ambient-artwork") and hasContentDescription("Water Lilies"))
+                    .fetchSemanticsNodes().isNotEmpty() &&
+                    ui.onAllNodes(hasTestTag("ambient-controls")).fetchSemanticsNodes().isNotEmpty() &&
+                    // The artwork can decode before the dialog gains remote focus.
+                    ui.onAllNodes(hasTestTag("ambient-surface") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithTag("ambient-caption").assertDoesNotExist()
+            ui.onNodeWithText("Fill (crop)", substring = true).assertIsDisplayed()
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+            ui.onNodeWithTag("ambient-chrome").assertDoesNotExist()
+            val filled = ui.onNodeWithTag("ambient-surface").captureToImage().asAndroidBitmap()
+            org.junit.Assert.assertNotEquals(android.graphics.Color.BLACK, filled.getPixel(16, filled.height / 2))
+            if (credit in created) {
+                val output = File(root, "lumen-native-review")
+                File(output, "10-ambient-fill-crop.png").outputStream().use {
+                    check(filled.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
+            back()
+            awaitDialogFocus("Fine Art")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            awaitDialogFocus("Caption: Hidden")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Hidden")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+            awaitDialogFocus("Discreet")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Caption: Discreet")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
+            awaitDialogFocus("Framing: Fill (crop)")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Fill (crop)")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+            awaitDialogFocus("Original aspect")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitDialogFocus("Framing: Original aspect")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
+            awaitDialogFocus("Cities")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            awaitPhoto("Synthetic city study")
+            ui.onNodeWithText("Synthetic emulator catalog fixture").assertIsDisplayed()
+            back()
+            awaitDialogFocus("Cities")
+            dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+            awaitDialogFocus("Fine Art")
+            ui.onAllNodesWithText("1 installed photo").assertCountEquals(3)
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
             awaitPhoto("Water Lilies")
             ui.onNodeWithText("Claude Monet").assertIsDisplayed()
+            val fitted = ui.onNodeWithTag("ambient-surface").captureToImage().asAndroidBitmap()
+            assertEquals(android.graphics.Color.BLACK, fitted.getPixel(16, fitted.height / 2))
+            if (credit in created) {
+                val output = File(root, "lumen-native-review")
+                File(output, "11-ambient-original-aspect.png").outputStream().use {
+                    check(fitted.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
             dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
             ui.onNodeWithTag("ambient-surface").assert(
                 SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Rotation paused"))
@@ -1294,6 +1451,7 @@ class HomeScreenTest {
         val root = requireNotNull(ui.activity.getExternalFilesDir(null))
         org.junit.Assume.assumeTrue(WallpaperChoice.values().mapNotNull { it.filePath }
             .none { File(root, it).exists() })
+        org.junit.Assume.assumeTrue(!File(root, "ambient/catalog.json").exists())
         start()
         key(Key.DirectionUp)
         key(Key.DirectionUp)
@@ -1316,7 +1474,7 @@ class HomeScreenTest {
         ui.onNode(hasContentDescription("Ambient gallery") and isFocused()).assertIsFocused()
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
         awaitDialogFocus("All")
-        repeat(2) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+        repeat(2) { dialogKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT) }
         awaitDialogFocus("Wildlife")
         dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
         ui.waitUntil(timeoutMillis = 5_000) {

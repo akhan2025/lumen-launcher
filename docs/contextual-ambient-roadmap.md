@@ -71,7 +71,42 @@ Keep decode memory bounded and do not prefetch an entire pack.
 - Keep branches drafts until review and explicit merge; no physical-TV
   installation, ADB commands to its address, or firmware changes in this phase.
 
+## Exhibition design comparison (#29)
+
+The editorial salon is the selected direction: one featured collection, four
+smaller image-led category cards, and a separate, stable D-pad control strip.
+A single immersive hero that changed on every focus movement would offer a
+larger canvas but cause unnecessary decoding and visual instability. A plain
+settings-style list would be fast but would hide the collection's character.
+Use stable representative previews rather than an animated background.
+
+For the exhibit itself, default to original-aspect black matte and discreet,
+temporary title/attribution with a separate remote legend. Offer full-bleed
+crop and hidden captions as explicit preferences. Keep the original photo
+ungraded; do not stretch it, blur its background continuously, or allocate
+a second full-resolution image for framing changes. The smaller 720p viewport
+uses compact typography and margins. Native test evidence must be produced
+with synthetic artwork at 1080p and 720p, not the user's real collection.
+
 ## Real-image curation
 
-See [Photo pack provenance](photo-pack-provenance.md). Public repository source
+See [Photo pack provenance](photo-pack-provenance.md) and [Curated real-image pack](ambient-curation.md). Public repository source
 includes no downloaded photographs or privately obtained artwork.
+
+
+## Next ambient phase
+
+| Follow-up | Scope |
+|---|---|
+| [#33](https://github.com/akhan2025/lumen-launcher/issues/33) | Personal and themed exhibitions: stable bounded local memberships and a remote-friendly editor |
+| [#34](https://github.com/akhan2025/lumen-launcher/issues/34) | Optional local-time exhibition rules, resolved at entry rather than background alarms |
+| [#35](https://github.com/akhan2025/lumen-launcher/issues/35) | Off-by-default gallery activation only while Lumen Home is visible and inactive |
+
+Implement and review these independently, after the exhibition runtime gate.
+Prefer a stable selection identity shared by fixed categories and user
+exhibitions; a manually chosen category must not silently change because a
+scheduled or idle session opened. Scheduling must not alter the system
+screensaver or wake/sleep policies; idle activation applies only to the
+foreground Home activity and must consume the wake-up key without launching an
+unintended app. Retain one bounded full-image decoder and small representative
+previews. Use fake clocks and synthetic imagery for regression testing.

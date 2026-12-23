@@ -73,9 +73,9 @@ class AmbientGalleryTest {
         val pack = listOf(Alpine, Coast, Forest, Paris)
         var gallery = AmbientGallerySession.create(pack, Coast, AmbientOrder.Shuffle, random)
         assertEquals(Coast, gallery.current)
-        var previous: WallpaperChoice? = null
+        var previous: AmbientEntry? = null
         repeat(4) {
-            val cycle = mutableListOf<WallpaperChoice>()
+            val cycle = mutableListOf<AmbientEntry>()
             repeat(pack.size) {
                 assertNotEquals(previous, gallery.current)
                 cycle += gallery.current
@@ -106,6 +106,46 @@ class AmbientGalleryTest {
         assertTrue(next.photos.isEmpty())
     }
 
+    @Test fun expandedCatalogPreservesHomeIdsAndVisitsAllEntries() {
+        val entries = (1..48).map { index ->
+            requireNotNull(ambientCatalogEntry("work-$index", "Artwork $index", "Artist",
+                AmbientCategory.FineArt.id, "Public domain", 1234, "a".repeat(64), null, null))
+        }
+        val renamed = entries.first().copy(label = "Updated title")
+        val pack = listOf(Alpine, Gradient) + entries + renamed
+        assertEquals(49, ambientPhotos(pack, AmbientCategory.All).size)
+        assertEquals(entries, ambientPhotos(pack, AmbientCategory.FineArt))
+        assertEquals(Gradient, WallpaperChoice.fromId(entries.first().id))
+        val random = kotlin.random.Random(91)
+        var gallery = AmbientGallerySession.create(pack, renamed, AmbientOrder.Shuffle, random)
+        assertEquals(entries.first(), gallery.current)
+        val visited = mutableSetOf<String>()
+        repeat(49) {
+            assertTrue(visited.add(gallery.current.id))
+            gallery = gallery.step(true, random)
+        }
+        assertEquals(49, visited.size)
+    }
+
+    @Test fun catalogMetadataRejectsPathsUnknownCategoriesAndInvalidImageMetadata() {
+        fun entry(slug: String = "valid-id", title: String = "Title", category: String = "cities",
+                  bytes: Int = 1234, hash: String = "b".repeat(64), thumbBytes: Int? = null,
+                  thumbHash: String? = null) =
+            ambientCatalogEntry(slug, title, null, category, null, bytes, hash, thumbBytes, thumbHash)
+        assertEquals("local:valid-id", entry()?.id)
+        assertNull(entry(slug = "../escape"))
+        assertNull(entry(slug = "local:other"))
+        assertNull(entry(title = "Invalid‮ title"))
+        assertNull(entry(title = "a".repeat(121)))
+        assertNull(entry(category = "all"))
+        assertNull(entry(category = "unknown"))
+        assertNull(entry(bytes = AmbientJpegMaxBytes))
+        assertNull(entry(hash = "not a hash"))
+        assertNull(entry(thumbBytes = 1000))
+        assertNull(entry(thumbHash = "c".repeat(64)))
+        assertNotNull(entry(thumbBytes = 999, thumbHash = "c".repeat(64)))
+    }
+
     @Test fun ambientPreferenceIdsDefaultAndEditsDoNotChangeHomeWallpaper() {
         assertEquals(AmbientPreferences(), AmbientPreferences.fromIds(null, null, null))
         assertEquals(AmbientPreferences(), AmbientPreferences.fromIds("unknown", "unknown", "unknown"))
@@ -118,6 +158,19 @@ class AmbientGalleryTest {
         assertEquals(base, edited.copy(ambient = base.ambient))
         assertEquals(edited.ambient, AmbientPreferences.fromIds(edited.ambient.category.id,
             edited.ambient.order.id, edited.ambient.interval.id))
+    }
+
+    @Test fun exhibitionPresentationPreferencesDefaultAndRemainIndependent() {
+        val base = LaunchPreferences(emptyList(), emptySet(), wallpaper = Coast)
+        val edited = base.withAmbientEdit(AmbientPreferenceEdit.Framing(AmbientFraming.Fill))
+            .withAmbientEdit(AmbientPreferenceEdit.Caption(AmbientCaption.Hidden))
+        assertEquals(AmbientPreferences(), AmbientPreferences.fromIds(null, null, null, "unknown", "unknown"))
+        assertEquals(AmbientFraming.Fill, edited.ambient.framing)
+        assertEquals(AmbientCaption.Hidden, edited.ambient.caption)
+        assertEquals(base, edited.copy(ambient = base.ambient))
+        assertEquals(edited.ambient, AmbientPreferences.fromIds("all", "ordered", "1m", "fill", "hidden"))
+        assertEquals(edited.ambient, edited.withAmbientEdit(AmbientPreferenceEdit.Category(AmbientCategory.Cities))
+            .withAmbientEdit(AmbientPreferenceEdit.Category(AmbientCategory.All)).ambient)
     }
 
 }

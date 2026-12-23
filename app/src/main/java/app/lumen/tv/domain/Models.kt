@@ -2,7 +2,7 @@ package app.lumen.tv.domain
 
 data class AppTile(val id: String, val label: String, val component: String)
 
-enum class WallpaperChoice(val id: String, val label: String, val artist: String? = null) {
+enum class WallpaperChoice(override val id: String, override val label: String, override val artist: String? = null) : AmbientEntry {
     Alpine("alpine", "Matterhorn at twilight"),
     Coast("coast", "Cape Blanco"),
     Forest("forest", "Misty old-growth forest"),

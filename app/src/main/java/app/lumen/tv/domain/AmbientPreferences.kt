@@ -13,7 +13,8 @@ enum class AmbientCategory(val id: String, val label: String) {
     }
 }
 
-internal fun WallpaperChoice.ambientCategory(): AmbientCategory? = when (this) {
+internal fun AmbientEntry.ambientCategory(): AmbientCategory? = when (this) {
+    is AmbientCatalogEntry -> category
     WallpaperChoice.Alpine, WallpaperChoice.Coast, WallpaperChoice.Forest, WallpaperChoice.Aurora,
     WallpaperChoice.Desert, WallpaperChoice.Dolomites, WallpaperChoice.Waterfall, WallpaperChoice.Banff,
     WallpaperChoice.Napali -> AmbientCategory.Landscapes
@@ -25,11 +26,11 @@ internal fun WallpaperChoice.ambientCategory(): AmbientCategory? = when (this) {
     WallpaperChoice.Gradient -> null
 }
 
-internal fun ambientPhotos(installed: List<WallpaperChoice>, category: AmbientCategory): List<WallpaperChoice> =
+internal fun <T : AmbientEntry> ambientPhotos(installed: List<T>, category: AmbientCategory): List<T> =
     installed.filter {
         val actual = it.ambientCategory()
         actual != null && (category == AmbientCategory.All || actual == category)
-    }.distinct()
+    }.distinctBy { it.id }
 
 enum class AmbientOrder(val id: String, val label: String) {
     Ordered("ordered", "Ordered"),
@@ -52,15 +53,36 @@ enum class AmbientInterval(val id: String, val label: String, val millis: Long) 
     }
 }
 
+enum class AmbientFraming(val id: String, val label: String) {
+    Fit("fit", "Original aspect"),
+    Fill("fill", "Fill (crop)");
+
+    companion object {
+        fun fromId(id: String?): AmbientFraming = values().firstOrNull { it.id == id } ?: Fit
+    }
+}
+
+enum class AmbientCaption(val id: String, val label: String) {
+    Discreet("discreet", "Discreet"),
+    Hidden("hidden", "Hidden");
+
+    companion object {
+        fun fromId(id: String?): AmbientCaption = values().firstOrNull { it.id == id } ?: Discreet
+    }
+}
+
 /** Independent of the Home wallpaper selection, revision and idle rotation. */
 data class AmbientPreferences(
     val category: AmbientCategory = AmbientCategory.All,
     val order: AmbientOrder = AmbientOrder.Ordered,
     val interval: AmbientInterval = AmbientInterval.OneMinute,
+    val framing: AmbientFraming = AmbientFraming.Fit,
+    val caption: AmbientCaption = AmbientCaption.Discreet,
 ) {
     companion object {
-        fun fromIds(category: String?, order: String?, interval: String?) =
-            AmbientPreferences(AmbientCategory.fromId(category), AmbientOrder.fromId(order), AmbientInterval.fromId(interval))
+        fun fromIds(category: String?, order: String?, interval: String?, framing: String? = null, caption: String? = null) =
+            AmbientPreferences(AmbientCategory.fromId(category), AmbientOrder.fromId(order),
+                AmbientInterval.fromId(interval), AmbientFraming.fromId(framing), AmbientCaption.fromId(caption))
     }
 }
 
@@ -68,6 +90,8 @@ sealed interface AmbientPreferenceEdit {
     data class Category(val value: AmbientCategory) : AmbientPreferenceEdit
     data class Order(val value: AmbientOrder) : AmbientPreferenceEdit
     data class Interval(val value: AmbientInterval) : AmbientPreferenceEdit
+    data class Framing(val value: AmbientFraming) : AmbientPreferenceEdit
+    data class Caption(val value: AmbientCaption) : AmbientPreferenceEdit
 }
 
 /** Apply one field to the latest persisted snapshot so edits do not race with other preferences. */
@@ -75,4 +99,6 @@ fun LaunchPreferences.withAmbientEdit(edit: AmbientPreferenceEdit): LaunchPrefer
     is AmbientPreferenceEdit.Category -> ambient.copy(category = edit.value)
     is AmbientPreferenceEdit.Order -> ambient.copy(order = edit.value)
     is AmbientPreferenceEdit.Interval -> ambient.copy(interval = edit.value)
+    is AmbientPreferenceEdit.Framing -> ambient.copy(framing = edit.value)
+    is AmbientPreferenceEdit.Caption -> ambient.copy(caption = edit.value)
 })

@@ -1,6 +1,7 @@
 package app.lumen.tv.ui
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import app.lumen.tv.data.AmbientGalleryFiles
 import app.lumen.tv.domain.*
@@ -9,7 +10,9 @@ private sealed interface AmbientScreen {
     object Library : AmbientScreen
     object Order : AmbientScreen
     object Interval : AmbientScreen
-    data class Exhibit(val category: AmbientCategory, val start: WallpaperChoice = WallpaperChoice.Gradient) : AmbientScreen
+    object Framing : AmbientScreen
+    object Caption : AmbientScreen
+    data class Exhibit(val category: AmbientCategory, val start: AmbientEntry = WallpaperChoice.Gradient) : AmbientScreen
 }
 
 /** One local library scan on entry and after an exhibit returns; never scan
@@ -27,44 +30,57 @@ internal fun AmbientExperience(
         else AmbientScreen.Library)
     }
     var scanRevision by remember { mutableIntStateOf(0) }
-    var installed by remember(context) { mutableStateOf<List<WallpaperChoice>?>(null) }
+    var installed by remember(context) { mutableStateOf<List<AmbientEntry>?>(null) }
     LaunchedEffect(context, scanRevision) {
         installed = AmbientGalleryFiles.installed(context)
     }
-    var viewedCategory by remember { mutableStateOf<AmbientCategory?>(null) }
+    var viewedCategory by remember(scene) { mutableStateOf<AmbientCategory?>(null) }
+    var libraryFocus by remember(scene) { mutableStateOf<String?>(null) }
     val pack = installed
     if (pack == null) {
         ModalPanel("Ambient gallery", "Opening local library…", listOf(PanelOption("back", "Back", onClose)), onClose)
         return
     }
 
+    // The index and its settings share at most five bounded previews. A
+    // preference dialog does not trigger duplicate decodes. Direct Scene
+    // entry and exhibit browsing never queue this thumbnail work.
+    var previews by remember(pack, scanRevision) { mutableStateOf<Map<AmbientEntry, ImageBitmap>>(emptyMap()) }
+    val representatives = remember(pack) {
+        val categoryFirst = AmbientCategory.values().filterNot { it == AmbientCategory.All }
+            .associateWith { ambientPhotos(pack, it).firstOrNull() }
+        val used = categoryFirst.values.filterNotNull().toSet()
+        val all = ambientPhotos(pack, AmbientCategory.All)
+        // When the library is large enough, feature a different photo in
+        // All rather than showing the same thumbnail twice.
+        categoryFirst + (AmbientCategory.All to (all.firstOrNull { it !in used } ?: all.firstOrNull()))
+    }
+    val exhibitOpen = screen is AmbientScreen.Exhibit
+    LaunchedEffect(context, representatives, scanRevision, exhibitOpen) {
+        if (scene != null || exhibitOpen) return@LaunchedEffect
+        for (entry in representatives.values.filterNotNull().distinct()) {
+            AmbientGalleryFiles.thumbnail(context, entry)?.let { image ->
+                previews = previews + (entry to image)
+            }
+        }
+    }
+
     fun library() { screen = AmbientScreen.Library }
     when (val page = screen) {
         AmbientScreen.Library -> {
             val current = viewedCategory ?: preferences.category
-            val counts = remember(pack) { AmbientCategory.values().associateWith { ambientPhotos(pack, it).size } }
-            ModalPanel("Ambient gallery",
-                if (pack.isEmpty()) "No local photos installed. You can still configure playback."
-                else "Choose a local collection. Each exhibit starts paused.",
-                AmbientCategory.values().map { category ->
-                    val count = counts.getValue(category)
-                    PanelOption("category:" + category.id, category.label, selected = category == current,
-                        secondaryLabel = when (count) {
-                            0 -> "0 photos · No local images"
-                            1 -> "1 installed photo"
-                            else -> "$count installed photos"
-                        }) {
-                        viewedCategory = category
-                        if (preferences.category != category) onEdit(AmbientPreferenceEdit.Category(category))
-                        screen = AmbientScreen.Exhibit(category)
-                    }
-                } + listOf(
-                    PanelOption("playback", "Playback: ${preferences.order.label}",
-                        secondaryLabel = "Choose ordered or shuffled rotation") { screen = AmbientScreen.Order },
-                    PanelOption("duration", "Duration: ${preferences.interval.label}",
-                        secondaryLabel = "Time per displayed photo") { screen = AmbientScreen.Interval },
-                    PanelOption("back", "Back", onClose),
-                ), onClose)
+            AmbientLibraryPanel(pack, representatives, previews, current, preferences, libraryFocus,
+                onFocusChanged = { libraryFocus = it },
+                openCollection = { category ->
+                    viewedCategory = category
+                    if (preferences.category != category) onEdit(AmbientPreferenceEdit.Category(category))
+                    screen = AmbientScreen.Exhibit(category)
+                },
+                openOrder = { screen = AmbientScreen.Order },
+                openInterval = { screen = AmbientScreen.Interval },
+                openFraming = { screen = AmbientScreen.Framing },
+                openCaption = { screen = AmbientScreen.Caption },
+                close = onClose)
         }
         AmbientScreen.Order -> ModalPanel("Ambient playback", "Shuffle visits every available photo before repeating.",
             AmbientOrder.values().map { order ->
@@ -80,10 +96,27 @@ internal fun AmbientExperience(
                     library()
                 }
             } + PanelOption("back", "Back", ::library), ::library)
+        AmbientScreen.Framing -> ModalPanel("Artwork framing",
+            "Original aspect preserves the whole image. Fill crops its edges to fit your TV.",
+            AmbientFraming.values().map { framing ->
+                PanelOption(framing.id, framing.label, selected = framing == preferences.framing) {
+                    if (framing != preferences.framing) onEdit(AmbientPreferenceEdit.Framing(framing))
+                    library()
+                }
+            } + PanelOption("back", "Back", ::library), ::library)
+        AmbientScreen.Caption -> ModalPanel("Artwork caption",
+            "Discreet briefly shows the title and credit. Hidden leaves only brief remote controls.",
+            AmbientCaption.values().map { caption ->
+                PanelOption(caption.id, caption.label, selected = caption == preferences.caption) {
+                    if (caption != preferences.caption) onEdit(AmbientPreferenceEdit.Caption(caption))
+                    library()
+                }
+            } + PanelOption("back", "Back", ::library), ::library)
         is AmbientScreen.Exhibit -> {
             val category = if (scene != null && scene !in pack) AmbientCategory.All else page.category
             val photos = remember(pack, category) { ambientPhotos(pack, category) }
             AmbientGalleryPanel(page.start, photos, category, preferences.order, preferences.interval,
+                preferences.framing, preferences.caption,
                 exitLabel = if (scene == null) "Back to library" else "Back to Home",
                 onClose = {
                     if (scene != null) onClose()

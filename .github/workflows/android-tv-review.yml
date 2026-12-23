@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'app/**'
+      - 'scripts/tests/verify_ambient_review.py'
+      - 'scripts/benchmark/ambient_report.py'
       - '.github/workflows/android-tv-review.yml'
   workflow_dispatch:
 
@@ -72,16 +74,50 @@ jobs:
           adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
           adb -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
           adb -s "$serial" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          # Run the visual review first so frames are available even if a later test fails.
-          adb -s "$serial" shell am instrument -w -r -e class 'app.lumen.tv.ui.HomeScreenTest#captureNativePresetReview' app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee native-review/review-tests.txt
+          # Keep reviewing independent stages after a failed assertion,
+          # while retaining a failing overall job. This lets us inspect 720p
+          # gallery evidence even if an unrelated 1080p regression fails.
+          failed=0
+          run_native_stage() {
+            local label="$1"
+            shift
+            local stage_exit=0
+            adb -s "$serial" shell am instrument -w -r "$@" app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee "native-review/$label.txt" || stage_exit=$?
+            if [[ "$stage_exit" -ne 0 ]] || ! grep -Eq '^OK \([0-9]+ tests?\)' "native-review/$label.txt"; then
+              echo "::error::Native review stage $label failed"
+              failed=1
+            fi
+          }
+          run_native_stage review-tests -e class 'app.lumen.tv.ui.HomeScreenTest#captureNativePresetReview'
           adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens || true
-          grep -Eq '^OK \([0-9]+ tests?\)' native-review/review-tests.txt
-          suite_exit=0
-          adb -s "$serial" shell am instrument -w -r app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee native-review/instrumentation.txt || suite_exit=$?
+          run_native_stage instrumentation
           # Collect feature screenshots even if the test process exits nonzero.
           adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-after-suite || true
-          test "$suite_exit" -eq 0
-          grep -Eq '^OK \([0-9]+ tests?\)' native-review/instrumentation.txt
+          python3 scripts/tests/verify_ambient_review.py native-review/screens-after-suite 1920 1080 || failed=1
+
+          # Independent opt-in benchmark, with a new process and fixed synthetic
+          # 49-entry catalog. Require a complete result, not merely an assumption
+          # skip or a successful instrumentation exit.
+          adb -s "$serial" shell am force-stop app.lumen.tv
+          run_native_stage ambient-benchmark-tests -e lumenAmbientBenchmark true -e class 'app.lumen.tv.ui.AmbientBenchmarkTest#measureSyntheticCatalogNavigationAndTransitions'
+          if adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-ambient-benchmark/summary.json native-review/ambient-benchmark-raw.json; then
+            python3 scripts/benchmark/ambient_report.py native-review/ambient-benchmark-raw.json > native-review/ambient-benchmark-summary.json || failed=1
+            cat native-review/ambient-benchmark-summary.json
+          else
+            failed=1
+          fi
+
+          # A second, smaller TV viewport checks the exhibition navigation
+          # without re-running every unrelated Home test. These are synthetic
+          # fixtures on this same disposable emulator, never a real television.
+          adb -s "$serial" shell am force-stop app.lumen.tv
+          adb -s "$serial" shell wm size 1280x720
+          adb -s "$serial" shell wm density 240
+          adb -s "$serial" shell rm -rf /sdcard/Android/data/app.lumen.tv/files/lumen-native-review
+          run_native_stage ambient-720p -e class 'app.lumen.tv.ui.HomeScreenTest#ambientGalleryFromQuickAccessAndScenesRestoresFocusWithoutChangingWallpaper'
+          adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-720p || true
+          python3 scripts/tests/verify_ambient_review.py native-review/screens-720p 1280 720 || failed=1
+          test "$failed" -eq 0
       - name: Upload native review evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
