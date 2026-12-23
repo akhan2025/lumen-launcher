@@ -4,9 +4,24 @@ from ambient_compare import compare, RUN_ORDER
 from test_ambient_report import valid_report
 
 
+def paired_report():
+    report = valid_report()
+    report["libraryReadiness"] = [
+        {"rep": rep, "operation": op, "indexMs": 100 + rep, "focusMs": 200 + rep,
+         "previewsMs": 400 + rep}
+        for rep in range(1, 6) for op in ("library_open", "return_library")
+    ]
+    report["memory"] = [
+        {"rep": rep, "totalPssKb": 400000 + rep, "nativePssKb": 1234, "dalvikPssKb": 5678,
+         "otherPssKb": 1000, "nativeHeapAllocatedBytes": 5000, "javaHeapUsedBytes": 6000}
+        for rep in range(1, 6)
+    ]
+    return report
+
+
 class AmbientCompareTest(unittest.TestCase):
     def setUp(self):
-        self.raw = {run: valid_report() for run in RUN_ORDER}
+        self.raw = {run: paired_report() for run in RUN_ORDER}
 
     def compare(self):
         return compare(self.raw, "a" * 40, "b" * 40)
@@ -26,6 +41,13 @@ class AmbientCompareTest(unittest.TestCase):
         self.assertEqual(m["candidate"]["run_medians_ms"], [15.5, 15.5])
         self.assertEqual(m["median_change_pct"], -50)
         self.assertEqual(result["metrics"]["focus_move"]["candidate"]["n"], 60)
+        self.assertEqual(result["library_readiness"]["library_open"]["previewsMs"]["baseline"]["n"], 10)
+        self.assertEqual(result["memory"]["totalPssKb"]["candidate"]["median"], 400003)
+
+    def test_missing_component_and_memory_evidence_fails_pair(self):
+        del self.raw["baseline-1"]["memory"]
+        with self.assertRaises(ValueError):
+            self.compare()
 
     def test_reject_partial_comparison(self):
         self.raw.pop("baseline-2")
@@ -36,7 +58,7 @@ class AmbientCompareTest(unittest.TestCase):
         self.raw["baseline-2"]["fixture"]["fullJpegBytes"] += 1
         with self.assertRaises(ValueError):
             self.compare()
-        self.raw["baseline-2"] = valid_report()
+        self.raw["baseline-2"] = paired_report()
         self.raw["candidate-2"]["viewport"]["densityDpi"] = 240
         with self.assertRaises(ValueError):
             self.compare()
@@ -46,7 +68,7 @@ class AmbientCompareTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.compare()
         with self.assertRaises(ValueError):
-            compare({run: valid_report() for run in RUN_ORDER}, "a" * 40, "a" * 40)
+            compare({run: paired_report() for run in RUN_ORDER}, "a" * 40, "a" * 40)
 
 
 if __name__ == "__main__":

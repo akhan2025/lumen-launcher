@@ -36,6 +36,8 @@ def compare(raw, baseline_sha, candidate_sha):
     for run, report in reports.items():
         require(report["build"] == first["build"] and report["fixture"] == first["fixture"]
                 and report["viewport"] == VIEWPORT, f"Unmatched fixture, build or viewport: {run}")
+        require("library_readiness" in report and "memory" in report,
+                f"Missing component or memory measurements: {run}")
     metric_names = first["metrics"]
     metrics = {}
     for metric in metric_names:
@@ -51,13 +53,32 @@ def compare(raw, baseline_sha, candidate_sha):
         stats["candidate_minus_baseline_ms"] = round(candidate - base, 3)
         stats["median_change_pct"] = round(100 * (candidate - base) / base, 2) if base > 0 else None
         metrics[metric] = stats
+    # These separately measured readiness milestones overlap. Aggregate
+    # descriptively but retain each run's medians and never subtract one
+    # milestone from another to invent exclusive scan or decode times.
+    readiness = {}
+    for operation in ("library_open", "return_library"):
+        readiness[operation] = {}
+        for component in ("indexMs", "focusMs", "previewsMs"):
+            readiness[operation][component] = {
+                v: distribution([row[component] for run in RUN_ORDER if run.startswith(v)
+                                 for row in raw[run]["libraryReadiness"] if row["operation"] == operation])
+                for v in ("baseline", "candidate")
+            }
+    memory = {}
+    for field in first["memory"]:
+        memory[field] = {}
+        for v in ("baseline", "candidate"):
+            values = [row[field] for run in RUN_ORDER if run.startswith(v) for row in raw[run]["memory"]]
+            memory[field][v] = {"n": len(values), "median": statistics.median(values),
+                                "min": min(values), "max": max(values)}
     return {
         "version": 1, "baseline_sha": baseline_sha, "candidate_sha": candidate_sha,
         "run_order": RUN_ORDER, "build": first["build"], "viewport": VIEWPORT,
         "fixture": first["fixture"], "measured_events_per_revision": 150,
         "measurement": first["measurement"],
-        "comparability": "Two fresh app installations per revision on one disposable TV emulator, AB/BA. Same instrumentation harness. Warmups excluded; pooled descriptive latency distributions, plus individual run medians. Process-wide frames and memory retained per run, not pooled or attributed to a specific interaction. Not physical TV timings.",
-        "metrics": metrics, "runs": reports,
+        "comparability": "Two fresh app installations per revision on one disposable TV emulator, AB/BA. Same instrumentation harness. Warmups excluded; pooled descriptive latency distributions, plus individual run medians. Frames retained per run, not pooled or attributed to a specific interaction; settled memory distributions and readiness milestones are separately descriptive. Not physical TV timings.",
+        "metrics": metrics, "library_readiness": readiness, "memory": memory, "runs": reports,
     }
 
 
