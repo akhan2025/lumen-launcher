@@ -163,6 +163,121 @@ class AmbientBenchmarkTest {
         return result
     }
 
+    /**
+     * Stage-one wall-clock soak: deliberately manual 15s D-pad steps with
+     * the exhibit paused, using the same 49-entry synthetic catalog. This
+     * measures sustained decode/display pressure, not automatic timer or
+     * full Home lifecycle correctness. Normal native suites skip it.
+     */
+    @Test fun soakSyntheticCatalogManualPlayback() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("lumenAmbientSoak") == "true")
+        check(Build.HARDWARE in setOf("ranchu", "goldfish")) { "Soak requires a disposable Android emulator" }
+        val durationSeconds = requireNotNull(InstrumentationRegistry.getArguments()
+            .getString("lumenSoakSeconds")?.toIntOrNull())
+        check(durationSeconds in setOf(60, 1800, 3600))
+        val root = checkNotNull(ui.activity.getExternalFilesDir(null)).canonicalFile
+        val ambient = File(root, "ambient")
+        val wallpapers = File(root, "wallpapers")
+        val output = File(root, "lumen-ambient-soak")
+        check(ambient.canonicalFile == ambient.absoluteFile &&
+            (!ambient.exists() || (ambient.isDirectory && ambient.listFiles()?.isEmpty() == true)))
+        check(wallpapers.canonicalFile == wallpapers.absoluteFile &&
+            (!wallpapers.exists() || (wallpapers.isDirectory &&
+                wallpapers.listFiles()?.all {
+                    it.name == "thumbs" && it.canonicalFile == it.absoluteFile &&
+                        it.isDirectory && it.listFiles()?.isEmpty() == true
+                } == true)))
+        check(output.canonicalFile == output.absoluteFile && !output.exists())
+        val existingAmbient = ambient.exists()
+        val created = mutableListOf<File>()
+        val open = mutableStateOf(false)
+        val steps = JSONArray()
+        val checkpoints = JSONArray()
+        try {
+            val fixtureInfo = seedCatalog(root, created)
+            ui.setContent {
+                LumenTheme {
+                    if (open.value) AmbientExperience(scene = null, preferences = AmbientPreferences(),
+                        onEdit = { error("Manual soak must not edit preferences") },
+                        onClose = { open.value = false })
+                }
+            }
+            ui.runOnIdle { open.value = true }
+            ui.waitUntil(10_000) { libraryReady("All") }
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            ui.waitUntil(10_000) { artworkReady(0) }
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            ui.waitUntil(10_000) { artworkReady(1) }
+            key(KeyEvent.KEYCODE_DPAD_LEFT)
+            ui.waitUntil(10_000) { artworkReady(0) }
+            ui.waitForIdle()
+            SystemClock.sleep(500)
+            val bounds = ui.activity.windowManager.maximumWindowMetrics.bounds
+            val reset = runCatching { gfxInfo(reset = true) }.isSuccess
+            val started = SystemClock.elapsedRealtime()
+            val report = JSONObject().put("version", 1).put("status", "partial")
+                .put("build", "debug-instrumented-emulator").put("fixture", fixtureInfo)
+                .put("workload", "manual-directional-playback").put("durationSeconds", durationSeconds)
+                .put("stepIntervalSeconds", 15).put("stepsExpected", durationSeconds / 15)
+                .put("viewport", JSONObject().put("widthPx", bounds.width()).put("heightPx", bounds.height())
+                    .put("densityDpi", ui.activity.resources.displayMetrics.densityDpi))
+                .put("steps", steps).put("checkpoints", checkpoints)
+            check(output.mkdirs())
+            val summary = File(output, "summary.json")
+            check(summary.createNewFile())
+            fun save() { summary.writeText(report.toString(2)) }
+            fun record(phase: String, step: Int) {
+                ui.waitForIdle()
+                SystemClock.sleep(250)
+                val mem = android.os.Debug.MemoryInfo()
+                android.os.Debug.getMemoryInfo(mem)
+                val runtime = Runtime.getRuntime()
+                checkpoints.put(JSONObject().put("phase", phase).put("step", step)
+                    .put("elapsedMs", SystemClock.elapsedRealtime() - started)
+                    .put("totalPssKib", mem.totalPss)
+                    .put("nativePssKib", mem.nativePss).put("dalvikPssKib", mem.dalvikPss)
+                    .put("javaHeapUsedBytes", runtime.totalMemory() - runtime.freeMemory())
+                    .put("nativeHeapAllocatedBytes", android.os.Debug.getNativeHeapAllocatedSize())
+                    .put("processCpuMs", android.os.Process.getElapsedCpuTime()))
+                save()
+            }
+            record("warmup", 0)
+            var index = 0
+            val totalSteps = durationSeconds / 15
+            (1..totalSteps).forEach { step ->
+                val due = started + step * 15_000L
+                val remaining = due - SystemClock.elapsedRealtime()
+                if (remaining > 0) SystemClock.sleep(remaining)
+                val backwards = step % 5 == 0
+                index = (index + (if (backwards) fixtureCount - 1 else 1)) % fixtureCount
+                val requested = SystemClock.elapsedRealtimeNanos()
+                key(if (backwards) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
+                ui.waitUntil(10_000) { artworkReady(index) }
+                steps.put(JSONObject().put("step", step).put("index", index)
+                    .put("direction", if (backwards) "previous" else "next")
+                    .put("elapsedMs", SystemClock.elapsedRealtime() - started)
+                    .put("requestToReadyMs", (SystemClock.elapsedRealtimeNanos() - requested) / 1_000_000.0))
+                if (step % 4 == 0) record("playback", step) else save()
+            }
+            check(SystemClock.elapsedRealtime() - started >= durationSeconds * 1000L)
+            key(KeyEvent.KEYCODE_BACK)
+            ui.waitUntil(10_000) { libraryReady("All") }
+            record("library", totalSteps)
+            key(KeyEvent.KEYCODE_BACK)
+            ui.waitUntil(10_000) { !open.value }
+            record("gallery_closed", totalSteps)
+            val frames = if (reset) runCatching { frameSummary(gfxInfo()) }
+                .getOrElse { JSONObject().put("available", false) }
+                else JSONObject().put("available", false)
+            report.put("gfxinfoProcessWide", frames).put("status", "complete")
+            save()
+        } finally {
+            created.asReversed().forEach { it.delete() }
+            File(ambient, "thumbs").delete()
+            if (!existingAmbient) ambient.delete()
+        }
+    }
+
     @Test fun measureSyntheticCatalogNavigationAndTransitions() {
         // This must never run implicitly during the normal test suite, even
         // on an emulator. A deliberate benchmark invocation is required.
