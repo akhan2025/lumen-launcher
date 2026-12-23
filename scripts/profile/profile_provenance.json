@@ -1,0 +1,21 @@
+{
+  "app_rules": 1973,
+  "artifact_id": 17717195550,
+  "artifact_sha256": "6bd315d586ec83fb1d74b178543f16726a403a015ae9420c975be925b41c7eed",
+  "benchmark_version": "1.3.4",
+  "emulator": "Android TV API 34 x86 / 1920x1080 / 320 dpi",
+  "fixture": "synthetic-gallery-only",
+  "fixture_sha256": "9bade65d3a8bf632d7b1a8e898ba2cad8edf37d8708cf8724ea35f0159719159",
+  "generated_profile_bytes": 246109,
+  "generator_run_id": 51458749277,
+  "journey_sha256": "2886331bfdc44629cc25b0e24f1427412dc8757d4bbdefc6cda906cc88a27ba5",
+  "source_journey_method_counts": {
+    "ambient": 258,
+    "home": 245,
+    "startup": 107
+  },
+  "source_profile_bytes": 239890,
+  "source_profile_sha256": "5fb6d995d78f08e18c5600ca898d6cb36b2296195cf960406d2b5ce91ad1cfa4",
+  "source_sha": "187e1f64042f16a52c42e07abd03029900b5eb4c",
+  "status": "generated source candidate; not packaged, installed or performance-validated"
+}
