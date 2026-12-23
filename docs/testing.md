@@ -177,3 +177,46 @@ approved to optimized) had mixed results and a candidate-only timing hook.
 Keep performance issues open until the comparative workflow and native
 focus tests have been reviewed; use physical acceptance before making
 hardware claims.
+
+### Ambient exhibition microbenchmark (disposable emulator)
+
+The opt-in `AmbientBenchmarkTest` evaluates the production Ambient Experience
+composable with a generated, app-private 49-entry catalog (six encoded
+2560×1440 synthetic variants, each with a 320×180 thumbnail). It runs one
+unreported warm-up and five repetitions. Each repetition measures direct
+library opening (excluding Home navigation), six actual D-pad focus moves,
+first artwork from All, three next and three previous artworks, and returning
+to a focused library with all five previews. It records 75 measured timings
+plus 15 warm-up timings; no arbitrary pass/fail performance limit is imposed.
+
+The normal regression suite skips this benchmark unless explicitly enabled.
+On the disposable, independently verified CI emulator only, invoke the
+instrumentation class with `-e lumenAmbientBenchmark true`; retrieve
+`lumen-ambient-benchmark/summary.json` from the app's external files directory.
+Validate the raw report offline with:
+
+```sh
+python3 scripts/benchmark/ambient_report.py path/to/summary.json
+python3 -m unittest discover -s scripts/benchmark -p 'test_ambient_report.py'
+```
+
+The validator fails missing, duplicate, wrong-target or incomplete samples.
+It reports the median, nearest-rank p95 and range of each metric. For
+small per-repetition groups, p95 is often the maximum; treat this as
+descriptive evidence, not a tail-latency estimate. Durations are actual
+elapsed wall-clock time through key dispatch and observed expected Compose
+semantics (including test synchronization/polling overhead); decoded artwork
+has been published to the UI, but physical frame presentation is not measured.
+Optional Android gfxinfo counters are process-wide over the measured cycles,
+including activity and dialog frames; they cannot be attributed to an
+individual photo. The fixture's encoded content is synthetic, not
+representative of every real JPEG. Debug emulator results are not proof of a
+performance improvement or Bravia hardware latency.
+
+The test refuses non-emulator hardware and pre-existing catalog/wallpaper
+assets, stages only known synthetic fixture filenames, then removes only
+its own files. The one JSON report remains, and the benchmark refuses to
+overwrite an earlier summary. Do not run it against a personal gallery or
+physical TV. Use a fresh disposable instance or explicitly archive/remove
+the generated benchmark summary before repeating. No gallery photographs,
+screenshots or viewing data are written to benchmark evidence.
