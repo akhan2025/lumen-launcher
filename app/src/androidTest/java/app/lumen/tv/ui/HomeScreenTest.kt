@@ -35,6 +35,13 @@ class HomeScreenTest {
     private val state = mutableStateOf(HomeUiState(listOf(alpha, beta), listOf(item), listOf(input), loaded = true))
     private val reset = mutableIntStateOf(0)
     private val calls = mutableListOf<String>()
+    private var deferHide = false
+    private var pendingHide: String? = null
+    private fun applyHide(id: String) {
+        val old = state.value
+        state.value = old.copy(apps = old.apps.filterNot { it.id == id },
+            hiddenApps = old.hiddenApps + old.apps.filter { it.id == id })
+    }
     private var deferCollectionCreate = false
     private var pendingCollectionCreate: CollectionEdit.Create? = null
     private val actions = object : HomeActions {
@@ -46,8 +53,7 @@ class HomeScreenTest {
         override fun pin(id: String) { calls += "pin" }
         override fun unpin(id: String) { calls += "unpin" }
         override fun hide(id: String) {
-            val old = state.value
-            state.value = old.copy(apps = old.apps.filterNot { it.id == id }, hiddenApps = listOf(alpha))
+            if (deferHide) pendingHide = id else applyHide(id)
         }
         override fun unhide(id: String) { calls += "unhide:" + id }
         override fun resetPins() { calls += "reset-pins" }
@@ -247,7 +253,10 @@ class HomeScreenTest {
         tile("Alpha").assertIsFocused()
         tile("Alpha").performSemanticsAction(SemanticsActions.OnLongClick)
         ui.onNodeWithText("Hide").performSemanticsAction(SemanticsActions.OnClick)
-        tile("All apps").assertIsFocused()
+        // Android's dialog dismissal returns window focus asynchronously,
+        // independently of Compose idling. Require actual regained Home focus.
+        awaitHomeFocus("All apps")
+        tile("Alpha").assertDoesNotExist()
         key(Key.DirectionUp)
         tile("Change scene").assertIsFocused()
         key(Key.DirectionUp)
@@ -257,8 +266,37 @@ class HomeScreenTest {
         ui.onNodeWithText("Alpha").performSemanticsAction(SemanticsActions.OnClick)
         ui.onNodeWithText("Reset favorites").performSemanticsAction(SemanticsActions.OnClick)
         back()
-        tile("Settings").assertIsFocused()
+        awaitHomeFocus("Settings")
         assertEquals(listOf("unhide:a", "reset-favorites"), calls)
+    }
+
+    @Test fun hideRestoresAllAppsBeforeAndAfterDelayedPreferenceUpdate() {
+        state.value = state.value.copy(apps = listOf(alpha), programs = emptyList())
+        deferHide = true
+        start()
+        tile("Alpha").assertIsFocused()
+        tile("Alpha").performSemanticsAction(SemanticsActions.OnLongClick)
+        awaitDialogFocus("Remove from Favorites")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        awaitDialogFocus("Hide")
+        dialogKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        awaitHomeFocus("All apps")
+        tile("Alpha").assertExists()
+
+        // HomeActions.hide writes asynchronously in production. The recovery
+        // tile must survive when the last app disappears on a later frame.
+        ui.runOnIdle {
+            assertEquals(alpha.id, pendingHide)
+            applyHide(requireNotNull(pendingHide))
+            pendingHide = null
+        }
+        tile("Alpha").assertDoesNotExist()
+        awaitHomeFocus("All apps")
+        key(Key.DirectionDown)
+        tile("Game console").assertIsFocused()
+        key(Key.DirectionUp)
+        tile("All apps").assertIsFocused()
+        assertEquals(emptyList<String>(), calls)
     }
 
     @Test fun wallpaperSettingsCanBeNavigatedAndSelectionRestoresHomeFocus() {
@@ -776,6 +814,16 @@ class HomeScreenTest {
             ui.onAllNodes(hasContentDescription(label) and isFocused() and hasAnyAncestor(isDialog()))
                 .fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun awaitHomeFocus(label: String) {
+        ui.waitUntil(5_000) {
+            ui.runOnUiThread { ui.activity.hasWindowFocus() } &&
+                ui.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() &&
+                ui.onAllNodes(hasContentDescription(label) and isFocused())
+                    .fetchSemanticsNodes().isNotEmpty()
+        }
+        tile(label).assertIsFocused().assertIsDisplayed()
     }
 
     private fun openCollectionsViaAllApps() {
