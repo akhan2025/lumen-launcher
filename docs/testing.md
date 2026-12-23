@@ -220,3 +220,24 @@ overwrite an earlier summary. Do not run it against a personal gallery or
 physical TV. Use a fresh disposable instance or explicitly archive/remove
 the generated benchmark summary before repeating. No gallery photographs,
 screenshots or viewing data are written to benchmark evidence.
+
+### Same-run ambient comparison
+
+The opt-in [paired ambient workflow](../.github/workflows/android-tv-ambient-comparison.yml)
+compares the pinned validated personal-exhibition revision with a candidate on
+one disposable Android TV emulator. It builds matching debug APKs from exact
+source archives, copying the candidate benchmark instrumentation test into
+both archives to use identical observers. Four independent fresh app installs
+run in AB/BA order (baseline, candidate, candidate, baseline); each gets a
+warmup and five measured cycles. This reduces but does not eliminate order,
+runtime compilation, emulator and runner noise.
+
+The offline `ambient_compare.py` validator requires all four reports, matching
+generated JPEG variant hashes, encoded byte counts and the 1080p viewport.
+It provides pooled descriptive latency distributions (150 events per revision,
+warmups excluded), individual run medians and per-run complete reports. The
+comparison intentionally has no speed threshold and does not pool frame
+percentiles or claim hardware performance. A missing or incomplete run is
+an error, not evidence of a zero-cost operation. Inspect individual run ranges
+and process-wide memory/frame observations alongside median direction before
+accepting a performance hypothesis. No APK or real photo pack is published.
