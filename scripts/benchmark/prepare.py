@@ -5,6 +5,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser()
 parser.add_argument("scratch", type=Path)
 parser.add_argument("--candidate", action="store_true")
+parser.add_argument("--focus-timing", action="store_true")
 args = parser.parse_args()
 root = args.scratch.resolve()
 # CI uses git archive into a fresh directory, never a working checkout.
@@ -72,6 +73,10 @@ source = source.replace(create, create + """
             }
         } else null""")
 source += "\ninternal var benchmarkFocusProbe: ((String, Boolean) -> Unit)? = null\n"
+if args.focus_timing:
+    from focus_timing import patch_focus_timing
+    patched_focus, source = patch_focus_timing(focus_tile.read_text(), source)
+    focus_tile.write_text(patched_focus)
 (root / "app/src/main/java/app/lumen/tv/BenchmarkActivity.kt").write_text(source)
 manifest = root / "app/src/main/AndroidManifest.xml"
 original = manifest.read_text()
