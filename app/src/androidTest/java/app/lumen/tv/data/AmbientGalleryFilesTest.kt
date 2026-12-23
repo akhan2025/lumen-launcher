@@ -98,6 +98,37 @@ class AmbientGalleryFilesTest {
         }
     }
 
+    @Test fun legacyDiscoveryHandlesMissingDirectoryAndChecksCurrentJpegHeaders() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File.createTempFile("legacy-discovery", ".fixture", context.cacheDir)
+        check(root.delete() && root.mkdir())
+        try {
+            assertEquals(listOf(WallpaperChoice.Gradient), WallpaperFiles.available(null))
+            assertEquals(listOf(WallpaperChoice.Gradient), WallpaperFiles.available(root))
+            val folder = File(root, "wallpapers")
+            folder.writeText("not a directory")
+            assertEquals(listOf(WallpaperChoice.Gradient), WallpaperFiles.available(root))
+            check(folder.delete() && folder.mkdir())
+            assertEquals(listOf(WallpaperChoice.Gradient), WallpaperFiles.available(root))
+            val file = File(root, requireNotNull(WallpaperChoice.Alpine.filePath))
+            file.writeText("not a JPEG")
+            assertEquals(listOf(WallpaperChoice.Gradient), WallpaperFiles.available(root))
+            val bitmap = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
+            try {
+                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 90, it)) }
+                assertEquals(listOf(WallpaperChoice.Gradient), WallpaperFiles.available(root))
+                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            } finally { bitmap.recycle() }
+            assertEquals(listOf(WallpaperChoice.Gradient, WallpaperChoice.Alpine), WallpaperFiles.available(root))
+            check(file.delete())
+            assertEquals(listOf(WallpaperChoice.Gradient), WallpaperFiles.available(root))
+            check(folder.delete())
+            assertEquals(listOf(WallpaperChoice.Gradient), WallpaperFiles.available(root))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun catalogParserRejectsOversizeDepthInvalidUtf8AndUnknownVersion() {
         assertTrue(AmbientCatalogFiles.decode(ByteArray(AmbientCatalogMaxBytes + 1)).isEmpty())
         assertTrue(AmbientCatalogFiles.decode(byteArrayOf(0xff.toByte())).isEmpty())

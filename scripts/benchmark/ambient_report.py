@@ -93,7 +93,7 @@ def summarize(data):
                 "p95_nearest_rank_ms": round(ordered[math.ceil(.95 * len(values)) - 1], 3),
                 "min_ms": round(ordered[0], 3), "max_ms": round(ordered[-1], 3)}
 
-    return {
+    result = {
         "version": 1,
         "build": data["build"],
         "measurement": "Wall-clock invocation/key dispatch through observed expected idle Compose semantics; includes test observer overhead. Not physical pixel presentation.",
@@ -103,6 +103,61 @@ def summarize(data):
         "metrics": {k: distribution(v) for k, v in measured.items()},
         "gfxinfo_process_wide": frames,
     }
+
+    if "libraryReadiness" in data:
+        observations = data["libraryReadiness"]
+        operations = ("library_open", "return_library")
+        components = ("indexMs", "focusMs", "previewsMs")
+        expected = [(rep, op) for rep in range(1, REPS + 1) for op in operations]
+        require(isinstance(observations, list) and len(observations) == len(expected),
+                "Missing or extra component readiness samples")
+        distributions = {op: {component: [] for component in components} for op in operations}
+        for row, (rep, op) in zip(observations, expected):
+            require(isinstance(row, dict) and set(row) == {"rep", "operation", *components} and
+                    type(row["rep"]) is int and (row["rep"], row["operation"]) == (rep, op),
+                    "Unexpected component sample fields or order")
+            for component in components:
+                ms = row[component]
+                require(type(ms) in (float, int) and math.isfinite(ms) and ms > 0,
+                        "Invalid component readiness duration")
+                distributions[op][component].append(ms)
+        result["library_readiness"] = {
+            op: {component: distribution(values) for component, values in metrics.items()}
+            for op, metrics in distributions.items()
+        }
+        result["library_readiness_measurement"] = (
+            "Separate five-repetition open/return workload: wall-clock input through first observed "
+            "index semantics, target focus and all preview semantics. Milestones overlap and include "
+            "query/layout overhead; they are not exclusive I/O or presentation phases."
+        )
+
+    if "memory" in data:
+        memory_rows = data["memory"]
+        fields = ("totalPssKb", "nativePssKb", "dalvikPssKb", "otherPssKb",
+                  "nativeHeapAllocatedBytes", "javaHeapUsedBytes")
+        require(isinstance(memory_rows, list) and len(memory_rows) == REPS,
+                "Missing or extra settled memory samples")
+        observed = {field: [] for field in fields}
+        for rep, row in enumerate(memory_rows, 1):
+            require(isinstance(row, dict) and set(row) == {"rep", *fields} and
+                    type(row["rep"]) is int and row["rep"] == rep,
+                    "Unexpected memory sample fields or order")
+            for field in fields:
+                require(integer(row[field], 1 if field == "totalPssKb" else 0, 2**40),
+                        "Invalid settled memory value")
+                observed[field].append(row[field])
+        def memory_distribution(values):
+            ordered = sorted(values)
+            return {"n": len(values), "median": statistics.median(ordered),
+                    "min": ordered[0], "max": ordered[-1]}
+        result["memory"] = {field: memory_distribution(values) for field, values in observed.items()}
+        result["memory_measurement"] = (
+            "Process-wide Debug.MemoryInfo PSS and allocated heap after closing the gallery "
+            "and reaching Compose idle, once per measured repetition; no forced GC. Kb and bytes "
+            "are named in the fields. Not peak gallery or physical-TV memory."
+        )
+
+    return result
 
 
 def main():

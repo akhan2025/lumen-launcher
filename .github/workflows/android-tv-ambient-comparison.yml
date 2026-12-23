@@ -1,0 +1,145 @@
+name: Android TV paired ambient benchmark
+
+# Run both counterbalanced orders on separate clean runners. Trigger only
+# for benchmark workflow/tool changes, not general launcher changes.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/benchmark/ambient_compare.py'
+      - '.github/workflows/android-tv-ambient-comparison.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paired-ambient:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [baseline-first, candidate-first]
+    env:
+      BASELINE_SHA: ee3fe7e7b8cb3c0ce707b4f39789a09042c2ec3f
+      PAIR_ORDER: ${{ matrix.order }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 12266719
+          packages: ''
+      - name: SDK and offline benchmark checks
+        run: |
+          python3 -m unittest discover -s scripts/benchmark -p 'test_ambient*.py'
+          sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'platform-tools' 'emulator' 'system-images;android-34;android-tv;x86'
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Build comparable debug APK pairs from exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/lumen-ambient-pair"
+          mkdir -p "$root/baseline" "$root/candidate"
+          test "$BASELINE_SHA" != "$(git rev-parse HEAD)"
+          git archive "$BASELINE_SHA" | tar -xf - -C "$root/baseline"
+          git archive HEAD | tar -xf - -C "$root/candidate"
+          # The benchmark's test observer must be identical on both APKs.
+          harness=app/src/androidTest/java/app/lumen/tv/ui/AmbientBenchmarkTest.kt
+          cp "$root/candidate/$harness" "$root/baseline/$harness"
+          cmp "$root/candidate/$harness" "$root/baseline/$harness"
+          for version in baseline candidate; do
+            (
+              cd "$root/$version"
+              echo 'e996d452d2645e70c01c11143ca2d3742734a28da2bf61f25c82bdc288c9e637  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+              ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+            )
+          done
+      - name: Measure alternating fresh installs on isolated emulator
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/lumen-ambient-pair"
+          mkdir -p paired-ambient
+          serial=emulator-5560
+          export ANDROID_USER_HOME="$RUNNER_TEMP/lumen-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          adb keygen "$ANDROID_USER_HOME/adbkey"
+          export ADB_VENDOR_KEYS="$ANDROID_USER_HOME/adbkey"
+          adb kill-server || true
+          adb start-server
+          echo no | avdmanager create avd -n lumen-ambient-pair -k 'system-images;android-34;android-tv;x86' --device tv_1080p -p "$ANDROID_AVD_HOME/lumen-ambient-pair.avd"
+          test -f "$ANDROID_AVD_HOME/lumen-ambient-pair.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx lumen-ambient-pair
+          "$ANDROID_HOME/emulator/emulator" -avd lumen-ambient-pair -port 5560 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 >paired-ambient/emulator.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..48}; do
+            if ! kill -0 "$pid" 2>/dev/null; then cat paired-ambient/emulator.log; exit 1; fi
+            if adb -s "$serial" get-state 2>/dev/null | grep -qx device; then break; fi
+            sleep 5
+          done
+          adb -s "$serial" get-state
+          timeout 300 bash -c 'until [[ $(adb -s emulator-5560 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 5; done'
+          # Verify this is the dedicated disposable emulator BEFORE removing
+          # either previous test install. Never target the default ADB device.
+          adb -s "$serial" emu avd name | tr -d '\r' | grep -Fx lumen-ambient-pair
+          test "$(adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb -s "$serial" shell wm size 1920x1080
+          adb -s "$serial" shell wm density 320
+          adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+
+          # Prime each disposable emulator identically with a discarded
+          # baseline fixture run, then remove both APKs before measurement.
+          # The same preconditioning occurs in both counterbalanced orders.
+          adb -s "$serial" install "$root/baseline/app/build/outputs/apk/debug/app-debug.apk"
+          adb -s "$serial" install "$root/baseline/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          adb -s "$serial" shell am instrument -w -r -e lumenAmbientBenchmark true -e class 'app.lumen.tv.ui.AmbientBenchmarkTest#measureSyntheticCatalogNavigationAndTransitions' app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee paired-ambient/preconditioning.txt
+          grep -Eq '^OK \(1 test\)' paired-ambient/preconditioning.txt
+          adb -s "$serial" uninstall app.lumen.tv.test
+          adb -s "$serial" uninstall app.lumen.tv
+          # Each measured installation is fresh; no priming measurements are
+          # included in the four per-order summaries.
+          first=1
+          case "$PAIR_ORDER" in
+            baseline-first) runs=(baseline-1 candidate-1 candidate-2 baseline-2) ;;
+            candidate-first) runs=(candidate-1 baseline-1 baseline-2 candidate-2) ;;
+            *) exit 2 ;;
+          esac
+          for run in "${runs[@]}"; do
+            version="${run%-*}"
+            if [[ "$first" -eq 0 ]]; then
+              adb -s "$serial" uninstall app.lumen.tv.test
+              adb -s "$serial" uninstall app.lumen.tv
+            fi
+            first=0
+            adb -s "$serial" install "$root/$version/app/build/outputs/apk/debug/app-debug.apk"
+            adb -s "$serial" install "$root/$version/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+            adb -s "$serial" shell am instrument -w -r -e lumenAmbientBenchmark true -e class 'app.lumen.tv.ui.AmbientBenchmarkTest#measureSyntheticCatalogNavigationAndTransitions' app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee "paired-ambient/$run.txt"
+            grep -Eq '^OK \(1 test\)' "paired-ambient/$run.txt"
+            adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-ambient-benchmark/summary.json "paired-ambient/$run.json"
+            python3 scripts/benchmark/ambient_report.py "paired-ambient/$run.json" >"paired-ambient/$run-summary.json"
+          done
+          python3 scripts/benchmark/ambient_compare.py paired-ambient --baseline-sha "$BASELINE_SHA" --candidate-sha "$(git rev-parse HEAD)" --order "$PAIR_ORDER" >paired-ambient/comparison.json
+          cat paired-ambient/comparison.json
+
+      - name: Upload synthetic benchmark reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lumen-paired-ambient-results-${{ matrix.order }}
+          path: paired-ambient/
+          if-no-files-found: warn
+          retention-days: 7
