@@ -1,0 +1,107 @@
+name: Android TV FocusTile clipping evidence
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/focus-clip/**'
+      - '.github/workflows/android-tv-focus-clip.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clipping:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 12266719
+          packages: ''
+      - name: Validate host tools and pinned dependency source
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/focus-clip -p 'test_*.py'
+          curl -fsS --retry 2 --max-time 60 'https://dl.google.com/dl/android/maven2/androidx/tv/tv-material/1.0.0/tv-material-1.0.0-sources.jar' -o "$RUNNER_TEMP/tv-material-sources.jar"
+          echo "096cc90ee54d25d0f861d18979705f97a396b7081b1754533307f9ba93896334  $RUNNER_TEMP/tv-material-sources.jar" | sha256sum --check
+          sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'platform-tools' 'emulator' 'system-images;android-34;android-tv;x86'
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Build scratch-only test
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/focus-clip-archive"
+          mkdir "$root" clip-evidence
+          git rev-parse HEAD >clip-evidence/source-sha.txt
+          git archive HEAD | tar -xf - -C "$root"
+          python3 scripts/focus-clip/prepare_clip.py "$root" | tee clip-evidence/patch-source.txt
+          cd "$root"
+          echo 'e996d452d2645e70c01c11143ca2d3742734a28da2bf61f25c82bdc288c9e637  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+          ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Run isolated TV pixel and remote tests
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          serial=emulator-5560
+          root="$RUNNER_TEMP/focus-clip-archive"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/clip-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          adb keygen "$ANDROID_USER_HOME/adbkey"
+          export ADB_VENDOR_KEYS="$ANDROID_USER_HOME/adbkey"
+          adb kill-server || true
+          adb start-server
+          test -z "$(adb devices | awk 'NR>1 && NF {print $1, $2}')"
+          echo no | avdmanager create avd -n lumen-clip -k 'system-images;android-34;android-tv;x86' --device tv_1080p -p "$ANDROID_AVD_HOME/lumen-clip.avd"
+          test -f "$ANDROID_AVD_HOME/lumen-clip.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx lumen-clip
+          "$ANDROID_HOME/emulator/emulator" -avd lumen-clip -port 5560 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 >"$RUNNER_TEMP/clip-emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..48}; do
+            kill -0 "$pid" 2>/dev/null || exit 1
+            if adb -s "$serial" get-state 2>/dev/null | grep -qx device; then break; fi
+            sleep 5
+          done
+          test "$(adb devices | awk 'NR>1 && NF {print $1, $2}')" = "$serial device"
+          timeout 300 bash -c 'until [[ $(adb -s emulator-5560 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 5; done'
+          test "$(adb -s "$serial" emu avd name | tr -d '\r' | head -1)" = lumen-clip
+          test "$(adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          test "$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" = 34
+          test "$(adb -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')" = x86
+          adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          adb -s "$serial" install -r "$root/app/build/outputs/apk/debug/app-debug.apk"
+          adb -s "$serial" install -r "$root/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          run_viewport() {
+            local label="$1" size="$2" density="$3"
+            adb -s "$serial" shell wm size "$size"
+            adb -s "$serial" shell wm density "$density"
+            adb -s "$serial" shell am force-stop app.lumen.tv
+            adb -s "$serial" shell am instrument -w -r -e class app.lumen.tv.ui.FocusClipEvidenceTest -e lumenClipEvidence true -e viewport "$label" app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/clip-$label.txt"
+            grep -Eq '^OK \(1 test\)' "$RUNNER_TEMP/clip-$label.txt"
+            adb -s "$serial" pull "/sdcard/Android/data/app.lumen.tv/files/lumen-focus-clip-$label" "clip-evidence/$label"
+            python3 scripts/focus-clip/verify_clip.py "clip-evidence/$label" "$label"
+          }
+          run_viewport 1080 1920x1080 320
+          run_viewport 720 1280x720 240
+      - name: Upload synthetic pixel evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lumen-focus-clip
+          path: clip-evidence/
+          if-no-files-found: warn
+          retention-days: 7
