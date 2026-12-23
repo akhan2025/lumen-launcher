@@ -39,9 +39,16 @@ varies; if a specific page cannot be opened, use the system settings entry.
 ## Ambient gallery and app collections
 
 Ambient Gallery reads only eligible JPEGs and optional bounded plain-text
-credit sidecars inside Lumen's own local wallpaper directory. It does not
+credit sidecars in Lumen's app-specific wallpaper directory, plus the optional
+app-specific ambient catalog and its manifest-referenced images. It does not
 request broad media access, download images, keep the screen awake, or change
 system screensaver settings. Opening the gallery does not mutate Home
-wallpaper preferences. User collection names, ordered app references and
-manual Favorites are local launcher preferences, not account or cloud data.
-No new service or permission is needed.
+wallpaper preferences. Personal exhibition names and artwork IDs, schedule
+rules (including selected days and hours), app collections and Favorites are
+local launcher preferences, not account or cloud data. The scheduler checks
+the device's local time only when previewing rules or entering a scheduled
+exhibit; it does not use location, alarms, background services, or network
+requests. Idle playback is off initially, observes inactivity only in Lumen's
+foreground Home, and consumes ordinary remote navigation key events, including the matching release,
+only while its own idle exhibit has focus. No new service or permission is needed.
+Neither gallery metadata nor the user's photo pack is uploaded.
