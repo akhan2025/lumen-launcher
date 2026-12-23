@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'app/**'
+      - 'scripts/tests/verify_ambient_review.py'
       - '.github/workflows/android-tv-review.yml'
   workflow_dispatch:
 
@@ -91,6 +92,7 @@ jobs:
           run_native_stage instrumentation
           # Collect feature screenshots even if the test process exits nonzero.
           adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-after-suite || true
+          python3 scripts/tests/verify_ambient_review.py native-review/screens-after-suite 1920 1080 || failed=1
 
           # A second, smaller TV viewport checks the exhibition navigation
           # without re-running every unrelated Home test. These are synthetic
@@ -101,6 +103,7 @@ jobs:
           adb -s "$serial" shell rm -rf /sdcard/Android/data/app.lumen.tv/files/lumen-native-review
           run_native_stage ambient-720p -e class 'app.lumen.tv.ui.HomeScreenTest#ambientGalleryFromQuickAccessAndScenesRestoresFocusWithoutChangingWallpaper'
           adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-720p || true
+          python3 scripts/tests/verify_ambient_review.py native-review/screens-720p 1280 720 || failed=1
           test "$failed" -eq 0
       - name: Upload native review evidence
         if: always()
