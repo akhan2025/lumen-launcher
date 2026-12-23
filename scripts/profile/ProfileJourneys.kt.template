@@ -19,6 +19,7 @@ import org.junit.runner.RunWith
 
 private const val PACKAGE = "app.lumen.tv"
 private const val TIMEOUT = 15_000L
+private enum class RemoteKey { DPAD_RIGHT, DPAD_LEFT, DPAD_DOWN, DPAD_UP, DPAD_CENTER, BACK }
 private val probe = Regex(
     """^I/LumenBenchmarkFocus\s*\(\s*\d+\): focused=(true|false) label=(.+)$""",
     RegexOption.MULTILINE,
@@ -45,37 +46,37 @@ class ProfileJourneys {
             }
             launch("BenchmarkActivity", fixture = true)
             requireFocus("Bench App 01")
-            move({ device.pressDPadRight() }, "Bench App 02")
-            move({ device.pressDPadLeft() }, "Bench App 01")
+            move(RemoteKey.DPAD_RIGHT, "Bench App 02")
+            move(RemoteKey.DPAD_LEFT, "Bench App 01")
 
             // Enter and leave the catalogue without launching any external app.
-            for (i in 2..10) move({ device.pressDPadRight() }, app(i))
-            move({ device.pressDPadRight() }, "All apps")
-            move({ device.pressDPadCenter() }, "Bench App 01")
-            move({ device.pressDPadRight() }, "Bench App 02")
-            move({ device.pressBack() }, "All apps")
-            for (i in 10 downTo 1) move({ device.pressDPadLeft() }, app(i))
+            for (i in 2..10) move(RemoteKey.DPAD_RIGHT, app(i))
+            move(RemoteKey.DPAD_RIGHT, "All apps")
+            move(RemoteKey.DPAD_CENTER, "Bench App 01")
+            move(RemoteKey.DPAD_RIGHT, "Bench App 02")
+            move(RemoteKey.BACK, "All apps")
+            for (i in 10 downTo 1) move(RemoteKey.DPAD_LEFT, app(i))
 
             // Vertical reachability is verified at each deterministic rail.
-            move({ device.pressDPadDown() }, "Bench Program 01")
-            move({ device.pressDPadUp() }, "Bench App 01")
-            move({ device.pressDPadDown() }, "Bench Program 01")
-            move({ device.pressDPadDown() }, "Scene: Matterhorn at twilight")
-            move({ device.pressDPadDown() }, "Bench App 11")
-            move({ device.pressDPadDown() }, "HDMI 1")
-            move({ device.pressDPadRight() }, "HDMI 2")
-            move({ device.pressDPadRight() }, "Wallpapers")
-            move({ device.pressDPadRight() }, "Ambient gallery")
-            move({ device.pressDPadCenter() }, "All")
-            move({ device.pressDPadRight() }, "Landscapes")
-            check(device.pressDPadCenter())
-            requirePhoto("Matterhorn at twilight")
-            check(device.pressDPadLeft())
-            requirePhoto("Cape Blanco")
-            check(device.pressDPadRight())
-            requirePhoto("Matterhorn at twilight")
-            move({ device.pressBack() }, "Landscapes")
-            move({ device.pressBack() }, "Ambient gallery")
+            move(RemoteKey.DPAD_DOWN, "Bench Program 01")
+            move(RemoteKey.DPAD_UP, "Bench App 01")
+            move(RemoteKey.DPAD_DOWN, "Bench Program 01")
+            move(RemoteKey.DPAD_DOWN, "Scene: Matterhorn at twilight")
+            move(RemoteKey.DPAD_DOWN, "Bench App 11")
+            move(RemoteKey.DPAD_DOWN, "HDMI 1")
+            move(RemoteKey.DPAD_RIGHT, "HDMI 2")
+            move(RemoteKey.DPAD_RIGHT, "Wallpapers")
+            move(RemoteKey.DPAD_RIGHT, "Ambient gallery")
+            move(RemoteKey.DPAD_CENTER, "All")
+            move(RemoteKey.DPAD_RIGHT, "Landscapes")
+            remote(RemoteKey.DPAD_CENTER)
+            requirePhoto("Matterhorn at twilight", RemoteKey.DPAD_CENTER)
+            remote(RemoteKey.DPAD_LEFT)
+            requirePhoto("Cape Blanco", RemoteKey.DPAD_LEFT)
+            remote(RemoteKey.DPAD_RIGHT)
+            requirePhoto("Matterhorn at twilight", RemoteKey.DPAD_RIGHT)
+            move(RemoteKey.BACK, "Landscapes")
+            move(RemoteKey.BACK, "Ambient gallery")
         }
     }
 
@@ -91,12 +92,23 @@ class ProfileJourneys {
 
     private fun app(index: Int) = "Bench App " + index.toString().padStart(2, '0')
 
-    private fun MacrobenchmarkScope.move(key: () -> Boolean, target: String) {
-        check(key()) { "Remote event was not dispatched" }
-        requireFocus(target)
+    private fun MacrobenchmarkScope.remote(key: RemoteKey) {
+        // Use the shell-identity input route used by the CI remote preflight.
+        // UiDevice's Boolean injection result failed on the TV AVD even after
+        // the app was foregrounded. Do not retry an event or infer success
+        // from stdout: the next required focus/photo state is the evidence.
+        check(device.wait(Until.hasObject(By.pkg(PACKAGE).depth(0)), TIMEOUT) == true) {
+            "Lumen not foreground before ${key.name}"
+        }
+        device.executeShellCommand("input keyevent KEYCODE_${key.name}")
     }
 
-    private fun MacrobenchmarkScope.requireFocus(target: String) {
+    private fun MacrobenchmarkScope.move(key: RemoteKey, target: String) {
+        remote(key)
+        requireFocus(target, key.name)
+    }
+
+    private fun MacrobenchmarkScope.requireFocus(target: String, action: String = "initial launch") {
         // The disposable benchmark source already has a gain/loss probe.
         // UIAutomator often omits the label of the actual Compose focus node.
         // Match the current process and latest active gain, never a stale gain
@@ -119,17 +131,17 @@ class ProfileJourneys {
             }
             SystemClock.sleep(100)
         } while (SystemClock.elapsedRealtime() < deadline)
-        error("Synthetic focus did not reach $target")
+        error("Synthetic focus after $action did not reach $target")
     }
 
-    private fun MacrobenchmarkScope.requirePhoto(title: String) {
+    private fun MacrobenchmarkScope.requirePhoto(title: String, key: RemoteKey) {
         // The original Home wallpaper has no title/content-description tile
         // matching this exact artwork label (Scene: … labels are distinct).
         check(device.wait(Until.hasObject(By.desc(title)), TIMEOUT) == true) {
-            "Synthetic artwork did not appear: $title"
+            "Synthetic artwork after ${key.name} did not appear: $title"
         }
         check(device.wait(Until.hasObject(By.text(title)), TIMEOUT) == true) {
-            "Synthetic artwork caption did not appear: $title"
+            "Synthetic artwork caption after ${key.name} did not appear: $title"
         }
     }
 }

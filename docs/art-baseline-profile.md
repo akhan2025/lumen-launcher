@@ -92,7 +92,9 @@ candidate and its revision/fixture/profile hashes are retained.
 The first journey explicitly opens MainActivity, then the synthetic Gallery
 Home, verifies left/right and up/down travel, catalogue entry and return,
 and ambient collection entry, two photo transitions and focus restoration.
-It does not launch an actual app or change system preferences. Every
+It does not launch an actual app or change system preferences. The generator
+uses shell-identity, single allowed D-pad/back key events (the CI preflight
+route) and verifies that Lumen is foreground before dispatch. Every
 required focus label and displayed artwork is checked; failures stop
 profile collection. Cinema and Essential, actual compiled-profile
 acceptance and paired timing remain subsequent work.

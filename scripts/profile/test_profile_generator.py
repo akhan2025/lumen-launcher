@@ -55,6 +55,17 @@ class GeneratorTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare(root, SHA, REPO / "scripts/benchmark/prepare.py")
 
+    def test_remote_route_is_shell_only_and_asserts_every_target(self):
+        journey = (REPO / "scripts/profile/ProfileJourneys.kt.template").read_text()
+        self.assertIn("enum class RemoteKey { DPAD_RIGHT, DPAD_LEFT, DPAD_DOWN, DPAD_UP, DPAD_CENTER, BACK }", journey)
+        self.assertIn('device.executeShellCommand("input keyevent KEYCODE_${key.name}")', journey)
+        self.assertNotIn("device.press", journey)
+        self.assertIn("remote(key)\n        requireFocus(target, key.name)", journey)
+        for key, photo in (("DPAD_CENTER", "Matterhorn at twilight"),
+                           ("DPAD_LEFT", "Cape Blanco"), ("DPAD_RIGHT", "Matterhorn at twilight")):
+            self.assertIn(f'remote(RemoteKey.{key})\n            requirePhoto("{photo}", RemoteKey.{key})', journey)
+        self.assertIn('move(RemoteKey.BACK, "Ambient gallery")', journey)
+
     def test_reject_checkout_and_invalid_sha_before_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
