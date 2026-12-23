@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from export_profile import app_profile, export
-from guard_profile_device import verify_device
+from guard_profile_device import verify_device, verify_empty, verify_environment
 from prepare_profile import prepare
 
 REPO = Path(__file__).resolve().parents[2]
@@ -100,6 +100,32 @@ class GeneratorTest(unittest.TestCase):
 
 
 class DeviceGuardTest(unittest.TestCase):
+    def test_reject_nonlocal_wildcard_or_mismatched_adb_endpoint(self):
+        good = {
+            "ADB_SERVER_SOCKET": "tcp:5039",
+            "ANDROID_ADB_SERVER_PORT": "5039",
+            "ANDROID_SERIAL": "emulator-5560",
+        }
+        verify_environment(good)
+        for key, value in (
+            ("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5039"),
+            ("ADB_SERVER_SOCKET", "tcp:5037"),
+            ("ADB_SERVER_SOCKET", ""),
+            ("ANDROID_ADB_SERVER_PORT", "5037"),
+            ("ANDROID_ADB_SERVER_ADDRESS", "127.0.0.1"),
+            ("ANDROID_SERIAL", "unexpected"),
+        ):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                verify_environment({**good, key: value})
+
+    def test_before_boot_requires_successful_empty_server_enumeration(self):
+        verify_empty(lambda *args: "List of devices attached\r\n\r\n")
+        for reply in ("", "unexpected", "physical\tdevice\n",
+                      "List of devices attached\nphysical\toffline\n",
+                      "List of devices attached\nemulator-5560\tdevice\n"):
+            with self.subTest(reply=reply), self.assertRaises(ValueError):
+                verify_empty(lambda *args: reply)
+
     def verify(self, overrides=None):
         replies = {
             ("devices",): "List of devices attached\nemulator-5560\tdevice\n",
@@ -119,6 +145,7 @@ class DeviceGuardTest(unittest.TestCase):
     def test_reject_any_unexpected_target_or_environment(self):
         for overrides in (
             {("devices",): "List of devices attached\nemulator-5560\tdevice\nphysical\toffline\n"},
+            {("devices",): "unexpected\nemulator-5560\tdevice\n"},
             {("devices",): "List of devices attached\nphysical\tdevice\n"},
             {("-s", "emulator-5560", "emu", "avd", "name"): "other\nOK"},
             {("-s", "emulator-5560", "shell", "getprop", "ro.kernel.qemu"): "0"},

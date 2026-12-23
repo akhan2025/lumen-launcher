@@ -80,7 +80,10 @@ and explicit LAUNCHER category for Macrobenchmark. It does not change the
 normal app build or HOME handler. The workflow supports manual dispatch and
 same-repository PR changes explicitly scoped to the producer files (not
 ordinary app changes); its permission is read-only. The emulator is bound
-to a separate ADB server port, checked for exclusive serial, AVD name,
+to a separate local ADB server port (5039, using the local socket spec
+`tcp:5039` rather than a numeric loopback hostname). The workflow verifies
+the endpoint before server startup and a successful empty device
+enumeration before AVD boot, then checks exclusive serial, AVD name,
 boot, TV feature, ABI and API before generation, with an independent
 instrumentation guard. No device logs, APKs, private media or keys are
 uploaded. Only the filtered, coverage-checked human-readable source
