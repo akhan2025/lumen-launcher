@@ -9,6 +9,12 @@ on:
       - 'scripts/benchmark/ambient_compare.py'
       - '.github/workflows/android-tv-ambient-comparison.yml'
   workflow_dispatch:
+    inputs:
+      order:
+        description: Counterbalanced trial order
+        type: choice
+        options: [candidate-first, baseline-first]
+        default: candidate-first
 
 permissions:
   contents: read
@@ -19,6 +25,7 @@ jobs:
     timeout-minutes: 50
     env:
       BASELINE_SHA: d9dba54418f1972322fbab7bfbd0dd85f3562147
+      PAIR_ORDER: ${{ inputs.order || 'candidate-first' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -97,7 +104,14 @@ jobs:
           adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
 
           first=1
-          for run in baseline-1 candidate-1 candidate-2 baseline-2; do
+          # First paired trial was ABBA. Default repeat is BAAB to check
+          # the first-run/warm-up imbalance without changing either app.
+          case "$PAIR_ORDER" in
+            baseline-first) runs=(baseline-1 candidate-1 candidate-2 baseline-2) ;;
+            candidate-first) runs=(candidate-1 baseline-1 baseline-2 candidate-2) ;;
+            *) exit 2 ;;
+          esac
+          for run in "${runs[@]}"; do
             version="${run%-*}"
             if [[ "$first" -eq 0 ]]; then
               adb -s "$serial" uninstall app.lumen.tv.test
@@ -111,8 +125,34 @@ jobs:
             adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-ambient-benchmark/summary.json "paired-ambient/$run.json"
             python3 scripts/benchmark/ambient_report.py "paired-ambient/$run.json" >"paired-ambient/$run-summary.json"
           done
-          python3 scripts/benchmark/ambient_compare.py paired-ambient --baseline-sha "$BASELINE_SHA" --candidate-sha "$(git rev-parse HEAD)" >paired-ambient/comparison.json
+          python3 scripts/benchmark/ambient_compare.py paired-ambient --baseline-sha "$BASELINE_SHA" --candidate-sha "$(git rev-parse HEAD)" --order "$PAIR_ORDER" >paired-ambient/comparison.json
           cat paired-ambient/comparison.json
+
+          # Separate, unmeasured candidate trace. Same generated catalog,
+          # but trace collection must not perturb the paired observations.
+          adb -s "$serial" uninstall app.lumen.tv.test
+          adb -s "$serial" uninstall app.lumen.tv
+          adb -s "$serial" install "$root/candidate/app/build/outputs/apk/debug/app-debug.apk"
+          adb -s "$serial" install "$root/candidate/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          raw_trace="$RUNNER_TEMP/lumen-ambient-candidate.atrace"
+          # AndroidX TraceCompat's instrumentation tests use app-specific
+          # async_start/async_dump/async_stop without global categories.
+          adb -s "$serial" shell atrace --async_start -b 8192 -a app.lumen.tv
+          trace_exit=0
+          adb -s "$serial" shell am instrument -w -r -e lumenAmbientBenchmark true -e class 'app.lumen.tv.ui.AmbientBenchmarkTest#measureSyntheticCatalogNavigationAndTransitions' app.lumen.tv.test/androidx.test.runner.AndroidJUnitRunner | tee paired-ambient/trace-probe.txt || trace_exit=$?
+          adb -s "$serial" shell atrace --async_dump -b 8192 >"$raw_trace" || trace_exit=$?
+          adb -s "$serial" shell atrace --async_stop >/dev/null || trace_exit=$?
+          if [[ "$trace_exit" -ne 0 ]] || ! grep -Eq '^OK \(1 test\)' paired-ambient/trace-probe.txt; then
+            rm -f "$raw_trace"
+            echo "::error::Candidate trace probe failed"
+            exit 1
+          fi
+          profile_exit=0
+          python3 scripts/benchmark/ambient_trace_report.py "$raw_trace" >paired-ambient/component-trace-summary.json || profile_exit=$?
+          # Never upload raw ftrace: only fixed-label aggregate durations.
+          rm -f "$raw_trace"
+          test "$profile_exit" -eq 0
+          cat paired-ambient/component-trace-summary.json
       - name: Upload synthetic benchmark reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

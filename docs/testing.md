@@ -237,8 +237,9 @@ compares the pinned validated personal-exhibition revision with a candidate on
 one disposable Android TV emulator. It builds matching debug APKs from exact
 source archives, copying the candidate benchmark instrumentation test into
 both archives to use identical observers. Four independent fresh app installs
-run in AB/BA order (baseline, candidate, candidate, baseline); each gets a
-warmup and five measured cycles. This reduces but does not eliminate order,
+run in ABBA or BAAB order (baseline-first or candidate-first, selectable on
+manual dispatch); each gets a warmup and five measured cycles. Compare repeat
+trials with the opposite first revision to examine run-order sensitivity. This reduces but does not eliminate order,
 runtime compilation, emulator and runner noise.
 
 The offline `ambient_compare.py` validator requires all four reports, matching
@@ -250,3 +251,12 @@ percentiles or claim hardware performance. A missing or incomplete run is
 an error, not evidence of a zero-cost operation. Inspect individual run ranges
 and process-wide memory/frame observations alongside median direction before
 accepting a performance hypothesis. No APK or real photo pack is published.
+
+A separate candidate-only trace probe runs *after* the measured comparison.
+It captures app-specific Android trace markers on the synthetic emulator, using
+the asynchronous capture flow exercised by [AndroidX's trace compatibility
+tests](https://android.googlesource.com/platform/frameworks/support/+/e5ff02cbedeeae4ebc137b2c47fec1ae76b2257b/core/core/src/androidTest/java/androidx/core/os/TraceCompatTest.java).
+Only fixed-label, completed synchronous scan/verification/decode span
+distributions are retained; the raw trace remains temporary and is deleted.
+A missing trace is a failed profiling check, not evidence of a zero-cost
+operation. Trace observations do not alter the four latency runs.

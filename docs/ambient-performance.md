@@ -78,3 +78,36 @@ an individual photo's presentation or real Bravia performance.
 These changes are source-level hypotheses until the paired benchmark and
 native 720p/1080p regression runs are complete. Do not claim a speedup or
 physical-device improvement from passing unit tests.
+
+## First paired comparison
+
+[Run 51250421792](https://github.com/akhan2025/lumen-launcher/actions/runs/51250421792)
+compared baseline `d9dba54` and candidate `178ddae` using ABBA order.
+Both had the same 49 generated photographs, 1080p viewport, benchmark test,
+debug APK build type, and five measured repetitions per fresh install. This
+table reports pooled descriptive medians and nearest-rank p95s (ms).
+
+| Interaction | n/revision | Baseline median / p95 | Candidate median / p95 |
+| --- | ---: | ---: | ---: |
+| Open library | 10 | 1279 / 1643 | 855 / 1064 |
+| D-pad focus | 60 | 138 / 222 | 121 / 214 |
+| First artwork | 10 | 511 / 827 | 441 / 546 |
+| Next artwork | 30 | 178 / 293 | 150 / 300 |
+| Previous artwork | 30 | 154 / 267 | 137 / 226 |
+| Return to library | 10 | 823 / 1176 | 762 / 1210 |
+
+The direction is promising but mixed. Baseline open medians for the two
+individual installs were 1564 and 924 ms; candidate medians were 880 and
+808 ms. Baseline return medians were 1013 and 694 ms; candidate medians were
+759 and 764 ms. This order effect makes the pooled 33% open improvement less
+conclusive than it looks. The separate component probe also showed slower
+return all-preview readiness (673 to 802 ms), and settled median process PSS
+rose from 83,380 to 97,006 KiB (about 13 MiB). This is not attributed to the
+five preview bitmaps alone: the whole debug instrumentation process and
+test observer contribute. Most software-GPU frames were classified as
+janky in all runs. No physical TV or optimized-gallery speedup is established.
+
+Repeat in BAAB order and collect a distinct candidate trace to investigate
+manifest/header scan, verification and decode durations without adding trace
+overhead to the measured comparison. Retain the integrity checks; do not
+trade a faster result for unsafely attributed or stale pixels.

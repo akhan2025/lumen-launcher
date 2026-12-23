@@ -1,6 +1,6 @@
 import unittest
 
-from ambient_compare import compare, RUN_ORDER
+from ambient_compare import compare, RUN_ORDER, REVERSE_RUN_ORDER
 from test_ambient_report import valid_report
 
 
@@ -48,6 +48,13 @@ class AmbientCompareTest(unittest.TestCase):
         del self.raw["baseline-1"]["memory"]
         with self.assertRaises(ValueError):
             self.compare()
+
+    def test_reverse_trial_order_preserved(self):
+        result = compare(self.raw, "a" * 40, "b" * 40, REVERSE_RUN_ORDER)
+        self.assertEqual(result["run_order"], REVERSE_RUN_ORDER)
+        self.assertEqual(result["metrics"]["library_open"]["candidate"]["n"], 10)
+        with self.assertRaises(ValueError):
+            compare(self.raw, "a" * 40, "b" * 40, tuple(reversed(REVERSE_RUN_ORDER)))
 
     def test_reject_partial_comparison(self):
         self.raw.pop("baseline-2")
