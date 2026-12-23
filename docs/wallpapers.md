@@ -91,6 +91,32 @@ existing gallery preferences, and Back returns to the exhibition detail,
 then the library and your original Home focus. It never changes the Home
 wallpaper or its rotation. No photos or exhibition preferences are uploaded.
 
+## Time-of-day exhibitions
+
+The **Schedule** control in the Ambient gallery header opens a local-time
+exhibition scheduler. This is off initially. Add up to eight time rules, choose
+a built-in collection or named personal exhibition, set days and start/end
+times, and explicitly turn scheduling on. Times are local 24-hour wall-clock
+times, with quarter-hour increments in the editor. Equal start and end times
+mean a full calendar day. Overnight windows start on the selected day and
+include the following morning, but not the exact end time.
+
+Rules are listed in priority order; the first matching rule with available
+artwork wins. Move a rule higher/lower to resolve overlaps. A missing or empty
+exhibition does not block later matching rules. If nothing matches (or the
+schedule is off), playback uses the manually chosen gallery category, then All
+if that category is empty. Missing references are preserved by stable ID
+and never silently rebound to a different exhibition name.
+
+Current/Next in the schedule editor are an entry-time snapshot. **Play now**
+resolves the actual local time when pressed and freezes the selected artwork
+sequence until that session closes. The preview uses real zone transitions:
+repeated clock hours can match twice; skipped hours are never fabricated.
+Manual collection navigation remains unchanged. Scheduling does not create an
+alarm, start the gallery on its own, change the system screensaver, or change
+the Home wallpaper. The versioned preferences document is local and
+unrecognized or malformed storage remains preserved/read-only.
+
 ## Expanded ambient-only catalog
 
 Keep the optional large library separate from the fixed Home wallpaper IDs:

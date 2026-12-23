@@ -13,6 +13,8 @@ private sealed interface AmbientScreen {
     object Interval : AmbientScreen
     object Framing : AmbientScreen
     object Caption : AmbientScreen
+    object Schedule : AmbientScreen
+    data class ScheduledExhibit(val selected: ResolvedAmbientTarget) : AmbientScreen
     data class Personal(val initialId: String? = null) : AmbientScreen
     data class PersonalExhibit(val id: String, val name: String, val photos: List<AmbientEntry>) : AmbientScreen
     data class Exhibit(val category: AmbientCategory, val start: AmbientEntry = WallpaperChoice.Gradient) : AmbientScreen
@@ -67,7 +69,8 @@ internal fun AmbientExperience(
         // All rather than showing the same thumbnail twice.
         categoryFirst + (AmbientCategory.All to (all.firstOrNull { it !in used } ?: all.firstOrNull()))
     }
-    val exhibitOpen = screen is AmbientScreen.Exhibit || screen is AmbientScreen.PersonalExhibit
+    val exhibitOpen = screen is AmbientScreen.Exhibit || screen is AmbientScreen.PersonalExhibit ||
+        screen is AmbientScreen.ScheduledExhibit
     LaunchedEffect(context, representatives, scanRevision, scanReady, exhibitOpen) {
         if (scene != null || exhibitOpen || !scanReady) return@LaunchedEffect
         val wanted = representatives.values.filterNotNull().distinct()
@@ -97,6 +100,7 @@ internal fun AmbientExperience(
                 openFraming = { screen = AmbientScreen.Framing },
                 openCaption = { screen = AmbientScreen.Caption },
                 close = onClose,
+                openSchedule = { libraryFocus = "schedule"; screen = AmbientScreen.Schedule },
                 openExhibitions = onExhibitionEdit?.let {
                     { libraryFocus = "personal-exhibitions"; screen = AmbientScreen.Personal() }
                 })
@@ -131,6 +135,20 @@ internal fun AmbientExperience(
                     library()
                 }
             } + PanelOption("back", "Back", ::library), ::library)
+        AmbientScreen.Schedule -> AmbientSchedulePanel(
+            preferences = preferences,
+            installed = pack,
+            onEdit = { onEdit(AmbientPreferenceEdit.Schedule(it)) },
+            onPlay = { target -> screen = AmbientScreen.ScheduledExhibit(target) },
+            onClose = ::library,
+        )
+        is AmbientScreen.ScheduledExhibit -> AmbientGalleryPanel(
+            WallpaperChoice.Gradient, page.selected.photos, page.selected.category,
+            preferences.order, preferences.interval, preferences.framing, preferences.caption,
+            exitLabel = "Back to schedule",
+            exhibitionTitle = page.selected.exhibitionTitle,
+            onClose = { screen = AmbientScreen.Schedule; scanRevision++ },
+        )
         is AmbientScreen.Personal -> PersonalExhibitionsPanel(
             exhibitions = preferences.exhibitions,
             installed = pack,
