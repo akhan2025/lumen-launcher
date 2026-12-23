@@ -108,9 +108,12 @@ internal class HomeViewModel(
                         hidden = value.hidden.toSet(),
                         favorites = value.favorites?.toList(),
                         collections = value.collections.map { it.copy(appIds = it.appIds.toList()) },
-                        ambient = value.ambient.copy(exhibitions = value.ambient.exhibitions.map {
-                            it.copy(artworkIds = it.artworkIds.toList())
-                        }),
+                        ambient = value.ambient.copy(
+                            exhibitions = value.ambient.exhibitions.map {
+                                it.copy(artworkIds = it.artworkIds.toList())
+                            },
+                            schedule = value.ambient.schedule.copy(rules = value.ambient.schedule.rules.toList()),
+                        ),
                     )
                     preferencesRead = true
                     updateRail()

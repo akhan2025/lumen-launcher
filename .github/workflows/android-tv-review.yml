@@ -118,6 +118,12 @@ jobs:
           adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-720p || true
           python3 scripts/tests/verify_ambient_review.py native-review/screens-720p 1280 720 || failed=1
           run_native_stage exhibitions-720p -e class 'app.lumen.tv.ui.HomeScreenTest#personalExhibitionPlaysSavedSequenceAndRestoresAllInvokingFocus,app.lumen.tv.ui.PersonalExhibitionsPanelTest'
+          run_native_stage contextual-720p -e class 'app.lumen.tv.ui.AmbientSchedulePanelTest,app.lumen.tv.ui.AmbientScheduleEntryTest,app.lumen.tv.ui.AmbientIdleTest'
+          adb -s "$serial" pull /sdcard/Android/data/app.lumen.tv/files/lumen-native-review native-review/screens-contextual-720p || true
+          for screen in 12-ambient-schedule-preview.png 13-ambient-schedule-rule.png 13-ambient-idle-playback.png; do
+            test -s "native-review/screens-after-suite/$screen" || failed=1
+            test -s "native-review/screens-contextual-720p/$screen" || failed=1
+          done
           test "$failed" -eq 0
       - name: Upload native review evidence
         if: always()

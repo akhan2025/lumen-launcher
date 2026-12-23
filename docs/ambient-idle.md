@@ -14,8 +14,10 @@ opening the gallery. The preflight tries at most twelve photos; if none decode
 be playable. Lumen stays on Home without retrying until activity starts a new
 idle period. The manual gallery remains available for all installed artwork.
 
-The session starts from the saved ambient category (falling back to All if
-the category has no installed artwork). It retains a snapshot of the chosen
+The session resolves an enabled [exhibition schedule](wallpapers.md#time-of-day-exhibitions)
+at actual idle entry, using device-local wall time. The first available
+matching rule wins, otherwise it uses the saved ambient category (falling
+back to All if that category has no installed artwork). It retains a snapshot of the chosen
 photos, playback order, duration, framing and caption preferences; the Home
 wallpaper and category settings do not change. The first frame is transferred
 to the gallery, not decoded twice or kept as a second full-size cache.

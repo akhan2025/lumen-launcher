@@ -19,6 +19,9 @@ import app.lumen.tv.HomeEvent
 import app.lumen.tv.LaunchKind
 import app.lumen.tv.domain.*
 import java.io.File
+import java.time.ZonedDateTime
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -140,6 +143,34 @@ class AmbientIdleTest {
         } finally {
             files.forEach { it.delete() }
         }
+    }
+
+    @Test fun idlePreflightChoosesScheduledExhibitionWithoutChangingSavedCategory() = withSyntheticPack {
+        val group = AmbientExhibition("evening", "Evening salon", listOf(WallpaperChoice.Coast.id, WallpaperChoice.Alpine.id))
+        val rule = AmbientScheduleRule("evening-rule", AllAmbientScheduleDays, 18 * 60, 23 * 60,
+            AmbientScheduleTarget.Exhibition(group.id))
+        val prefs = AmbientPreferences(category = AmbientCategory.Landscapes,
+            exhibitions = listOf(group), schedule = AmbientSchedule(true, listOf(rule)))
+        val context = ui.activity.applicationContext
+        val selected = runBlocking {
+            withTimeout(10_000) {
+                requireNotNull(prepareIdleAmbient(context, prefs) { ZonedDateTime.parse("2026-12-22T20:00-05:00") })
+            }
+        }
+        assertEquals("Evening salon", selected.title)
+        assertEquals(listOf(WallpaperChoice.Coast, WallpaperChoice.Alpine), selected.photos)
+        assertEquals(WallpaperChoice.Coast, selected.start)
+        assertNotNull(selected.takeInitialPhoto())
+        assertNull(selected.takeInitialPhoto()) // transfer once, no retained duplicate
+        assertEquals(AmbientCategory.Landscapes, prefs.category)
+        val fallback = runBlocking {
+            withTimeout(10_000) {
+                requireNotNull(prepareIdleAmbient(context, prefs) { ZonedDateTime.parse("2026-12-22T08:00-05:00") })
+            }
+        }
+        assertNull(fallback.title)
+        assertEquals(AmbientCategory.Landscapes, fallback.category)
+        assertEquals(WallpaperChoice.Alpine, fallback.start)
     }
 
     @Test fun defaultOffAndRemoteSettingsDoNotActivateWhileModalIsOpen() = withSyntheticPack { root ->

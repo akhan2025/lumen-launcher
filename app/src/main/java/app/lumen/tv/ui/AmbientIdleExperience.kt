@@ -7,6 +7,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import app.lumen.tv.data.AmbientGalleryFiles
 import app.lumen.tv.data.AmbientPhoto
 import app.lumen.tv.domain.*
+import java.time.ZonedDateTime
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -41,20 +42,19 @@ internal class IdleAmbientReady(
 internal suspend fun prepareIdleAmbient(
     context: Context,
     preferences: AmbientPreferences,
+    now: () -> ZonedDateTime = { ZonedDateTime.now() },
 ): IdleAmbientReady? {
     val pack = AmbientGalleryFiles.installed(context)
-    // #34 integration seam: resolve the local schedule here, once per entry,
-    // falling back to the saved category then All. Never mutate preferences.
-    val preferred = ambientPhotos(pack, preferences.category)
-    val category = if (preferred.isEmpty()) AmbientCategory.All else preferences.category
-    val photos = preferred.ifEmpty { ambientPhotos(pack, AmbientCategory.All) }
-    val title: String? = null
-    val probe = IdleArtworkProbe(photos, preferences.order)
+    // Resolve the local wall-clock schedule once, at the actual entry.
+    // The returned membership and metadata are frozen for this session.
+    // Disabled/unavailable rules fall back to saved category, then All.
+    val selected = resolveAmbientSchedule(preferences, pack, now())
+    val probe = IdleArtworkProbe(selected.photos, preferences.order)
     while (true) {
         currentCoroutineContext().ensureActive()
         val candidate = probe.next() ?: return null
         val frame = AmbientGalleryFiles.load(context, candidate)
-        if (frame != null) return IdleAmbientReady(category, title, probe.remainingPhotos, frame)
+        if (frame != null) return IdleAmbientReady(selected.category, selected.exhibitionTitle, probe.remainingPhotos, frame)
         probe.unavailable(candidate)
     }
 }

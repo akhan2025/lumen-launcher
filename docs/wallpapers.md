@@ -117,6 +117,12 @@ alarm, start the gallery on its own, change the system screensaver, or change
 the Home wallpaper. The versioned preferences document is local and
 unrecognized or malformed storage remains preserved/read-only.
 
+## Idle gallery
+
+To opt in to automatic exhibition playback while Lumen Home itself remains
+inactive, see [Optional idle gallery](ambient-idle.md). It does not replace
+Android's screensaver, change display policy, or take over another app.
+
 ## Expanded ambient-only catalog
 
 Keep the optional large library separate from the fixed Home wallpaper IDs:
