@@ -1,0 +1,98 @@
+name: Android TV wallpaper stage evidence
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/wallpaper-stages/**'
+      - '.github/workflows/android-tv-wallpaper-stages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 12266719
+          packages: ''
+      - name: Host validation and SDK
+        run: |
+          python3 -m unittest discover -s scripts/wallpaper-stages -p 'test_*.py'
+          sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'platform-tools' 'emulator' 'system-images;android-34;android-tv;x86'
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Build synthetic instrumented release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/lumen-wallpaper-stages"
+          mkdir -p "$root/source"
+          git archive HEAD | tar -xf - -C "$root/source"
+          python3 scripts/benchmark/prepare.py "$root/source" --candidate
+          python3 scripts/wallpaper-stages/wallpaper_stages.py "$root/source"
+          keytool -genkeypair -keystore "$root/benchmark.jks" -storepass benchmark-only -keypass benchmark-only -keyalg RSA -keysize 2048 -alias benchmark -dname CN=LumenBenchmark -validity 2 -noprompt
+          (
+            cd "$root/source"
+            echo 'e996d452d2645e70c01c11143ca2d3742734a28da2bf61f25c82bdc288c9e637  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+            ./gradlew --no-daemon :app:assembleRelease
+            "$ANDROID_HOME/build-tools/34.0.0/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$root/fixture-aligned.apk"
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign --ks "$root/benchmark.jks" --ks-pass pass:benchmark-only --key-pass pass:benchmark-only --out "$root/fixture.apk" "$root/fixture-aligned.apk"
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$root/fixture.apk"
+          )
+      - name: Boot dedicated virtual TV
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_USER_HOME="$RUNNER_TEMP/lumen-wallpaper-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          adb keygen "$ANDROID_USER_HOME/adbkey"
+          export ADB_VENDOR_KEYS="$ANDROID_USER_HOME/adbkey"
+          adb kill-server || true
+          adb start-server
+          test "$(adb devices | awk 'NR>1 && NF {print}')" = ""
+          echo no | avdmanager create avd -n lumen-wallpaper-stages -k 'system-images;android-34;android-tv;x86' --device tv_1080p -p "$ANDROID_AVD_HOME/lumen-wallpaper-stages.avd"
+          test -f "$ANDROID_AVD_HOME/lumen-wallpaper-stages.ini"
+          "$ANDROID_HOME/emulator/emulator" -avd lumen-wallpaper-stages -port 5560 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 >"$RUNNER_TEMP/lumen-wallpaper-emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..48}; do
+            if ! kill -0 "$pid" 2>/dev/null; then echo 'Emulator stopped unexpectedly'; exit 1; fi
+            if adb -s emulator-5560 get-state 2>/dev/null | grep -qx device; then break; fi
+            sleep 5
+          done
+          adb -s emulator-5560 get-state
+          timeout 300 bash -c 'until [[ $(adb -s emulator-5560 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 5; done'
+          test "$(adb devices | awk 'NR>1 && NF {print $1, $2}')" = "emulator-5560 device"
+          adb -s emulator-5560 emu avd name | tr -d '\r' | grep -qx lumen-wallpaper-stages
+          test "$(adb -s emulator-5560 shell getprop ro.kernel.qemu | tr -d '\r')" = "1" || test "$(adb -s emulator-5560 shell getprop ro.boot.qemu | tr -d '\r')" = "1"
+          adb -s emulator-5560 shell wm size 1920x1080
+          adb -s emulator-5560 shell wm density 320
+          adb -s emulator-5560 shell input keyevent KEYCODE_WAKEUP
+          adb -s emulator-5560 shell settings put system screen_off_timeout 1800000
+          python3 scripts/wallpaper-stages/run_wallpaper_stages.py \
+            --apk "$RUNNER_TEMP/lumen-wallpaper-stages/fixture.apk" --sha "$(git rev-parse HEAD)" \
+            --output wallpaper-stage-results/results.json
+      - name: Upload aggregate synthetic durations
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lumen-wallpaper-stage-results
+          path: wallpaper-stage-results/results.json
+          if-no-files-found: warn
+          retention-days: 14
