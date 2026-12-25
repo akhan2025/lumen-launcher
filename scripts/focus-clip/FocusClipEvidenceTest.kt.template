@@ -1,0 +1,179 @@
+// Compiled only in the disposable CI source archive.
+package app.lumen.tv.ui
+
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalTestApi::class)
+class FocusClipEvidenceTest {
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    private val doubleClip = mutableStateOf(true)
+    private val clicks = mutableListOf<String>()
+    private val labels = listOf("Banner", "Program", "Square")
+    private val background = Color(0xFF16283B)
+
+    @Test fun compareClippedTilePixelsAndRemoteActions() {
+        val args = InstrumentationRegistry.getArguments()
+        assertEquals("true", args.getString("lumenClipEvidence"))
+        val viewport = args.getString("viewport")
+        assertTrue(viewport == "1080" || viewport == "720")
+        val root = checkNotNull(ui.activity.getExternalFilesDir(null)).canonicalFile
+        val output = File(root, "lumen-focus-clip-$viewport")
+        check(output.canonicalFile == output.absoluteFile && !output.exists() && output.mkdir())
+
+        ui.setContent {
+            val first = remember { FocusRequester() }
+            LumenTheme {
+                CompositionLocalProvider(LocalBenchmarkInnerClip provides doubleClip.value) {
+                    Box(Modifier.fillMaxSize().background(background), contentAlignment = Alignment.Center) {
+                        Row(Modifier.testTag("clip-evidence-scene").background(background).padding(20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            labels.forEachIndexed { i, label ->
+                                val w = listOf(168.dp, 188.dp, 100.dp)[i]
+                                val h = listOf(96.dp, 110.dp, 100.dp)[i]
+                                FocusTile(label, Modifier.size(w, h).then(
+                                    if (i == 0) Modifier.focusRequester(first) else Modifier),
+                                    onClick = { clicks.add("click:$label") }, onFocus = {},
+                                    onLongClick = { clicks.add("long:$label") },
+                                    radius = listOf(14.dp, 18.dp, 8.dp)[i],
+                                    accent = if (i == 0) null else Color(0xFF50E4C2)) {
+                                    // Opaque, deliberately bright art covers the including-corner rectangle.
+                                    Canvas(Modifier.fillMaxSize()) {
+                                        drawRect(Color(0xFFF6DB71))
+                                        drawRect(Color(0xFF277AE9), Offset(size.width / 2, 0f),
+                                            Size(size.width / 2, size.height / 2))
+                                        drawRect(Color(0xFFE9535D), Offset(0f, size.height / 2),
+                                            Size(size.width / 2, size.height / 2))
+                                        drawCircle(Color.White, size.minDimension * .31f)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            LaunchedEffect(Unit) { first.requestFocus() }
+        }
+
+        fun focus(label: String) = ui.onNodeWithContentDescription(label).assertIsFocused().assertIsDisplayed()
+        fun key(code: Int) {
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(code)
+            ui.waitForIdle()
+        }
+        fun mode(clip: Boolean) {
+            ui.runOnIdle { doubleClip.value = clip }
+            ui.waitForIdle()
+        }
+        fun capture(name: String): Bitmap {
+            ui.waitForIdle()
+            val image = checkNotNull(ui.onNodeWithTag("clip-evidence-scene", useUnmergedTree = true)
+                .captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false))
+            File(output, "$name.png").outputStream().use {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+            return image
+        }
+        fun diff(a: Bitmap, b: Bitmap): Int {
+            assertEquals(a.width, b.width)
+            assertEquals(a.height, b.height)
+            val one = IntArray(a.width * a.height)
+            val two = IntArray(one.size)
+            a.getPixels(one, 0, a.width, 0, 0, a.width, a.height)
+            b.getPixels(two, 0, b.width, 0, 0, b.width, b.height)
+            return one.indices.count { one[it] != two[it] }
+        }
+        fun longClick() {
+            val inst = InstrumentationRegistry.getInstrumentation()
+            val down = SystemClock.uptimeMillis()
+            inst.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+            // tv-material 1.0.0 handles long click on repeatCount == 1.
+            inst.sendKeySync(KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_DPAD_CENTER, 1))
+            inst.sendKeySync(KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_DPAD_CENTER, 0))
+            ui.waitForIdle()
+        }
+
+        val observations = JSONArray()
+        var stable = true
+        var identical = true
+        var priorBaseline: Bitmap? = null
+        labels.forEachIndexed { i, label ->
+            mode(true)
+            if (i != 0) key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            focus(label)
+            val a = capture("focus-$i-double")
+            // A/B/A at the exact same scene position detects screenshot instability.
+            mode(false)
+            focus(label)
+            val b = capture("focus-$i-single")
+            mode(true)
+            focus(label)
+            val repeat = capture("focus-$i-double-repeat")
+            val changes = diff(a, b)
+            val repeatChanges = diff(a, repeat)
+            stable = stable && repeatChanges == 0
+            identical = identical && changes == 0
+            priorBaseline?.let { previous ->
+                assertTrue("Focus edge never changed: $label", diff(previous, a) > 0)
+                previous.recycle()
+            }
+            priorBaseline = a
+            observations.put(JSONObject().put("focused", label).put("width", a.width)
+                .put("height", a.height).put("differentPixels", changes)
+                .put("baselineRepeatDifferentPixels", repeatChanges))
+            b.recycle()
+            repeat.recycle()
+        }
+        priorBaseline?.recycle()
+
+        for (clip in listOf(true, false)) {
+            mode(clip)
+            focus("Square")
+            key(KeyEvent.KEYCODE_DPAD_LEFT)
+            focus("Program")
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            longClick()
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            focus("Square")
+        }
+        ui.runOnIdle {
+            assertEquals(listOf("click:Program", "long:Program", "click:Program", "long:Program"), clicks)
+        }
+        val report = JSONObject().put("version", 1).put("viewport", viewport)
+            .put("status", "complete").put("stableBaseline", stable)
+            .put("identicalPixels", identical).put("eligibleForNextBenchmark", stable && identical)
+            .put("remoteActionsVerified", true).put("observations", observations)
+            .put("scope", "isolated synthetic FocusTile scene, debug Android TV emulator")
+        File(output, "summary.json").writeText(report.toString(2))
+        // Nonidentical images are valid negative evidence, not a production candidate.
+        // Unstable baseline is explicitly inconclusive rather than equivalence.
+    }
+}
