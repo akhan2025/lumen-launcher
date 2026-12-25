@@ -9,7 +9,8 @@ BASE, CANDIDATE = "a" * 40, "b" * 40
 def fixture():
     startup = {"samples_ms": [10, 20, 30, 40, 50], "median_ms": 30, "min_ms": 10, "max_ms": 50}
     frames = {"status": "complete", "median_run_p95_ms": 100, "min_run_p95_ms": 100,
-              "max_run_p95_ms": 100, "samples": [{"p95_ms": 100, "pss_kib_after": 51200} for _ in range(3)]}
+              "max_run_p95_ms": 100, "frames": 300, "janky": 60, "jank_pct": 20.0,
+              "samples": [{"p95_ms": 100, "pss_kib_after": 51200, "frames": 100, "janky": 20} for _ in range(3)]}
     timing = copy.deepcopy(frames)
     for sample in timing["samples"]:
         sample["wallpaper_draws"] = [
